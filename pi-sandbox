@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Host-side launcher. No extension or tool schemas are added to Pi.
+set -Eeuo pipefail
+
+usage() {
+  printf '%s\n' \
+    'Usage: pi-sandbox [ACTION] [DIRECTORY] [-- PI_ARGUMENTS...]' \
+    'Actions: --name, --sync, --shell, --stop, --rm' \
+    'Default: create/reuse the directory sandbox and launch Pi.' \
+    '--sync replaces its Pi setup with a fresh host copy, then launches Pi.' \
+    'Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT'
+}
+
+action=run
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  --name|--sync|--shell|--stop|--rm) action="${1#--}"; shift ;;
+esac
+project="$(realpath -e -- "${1:-.}")"
+if (($#)); then shift; fi
+if [[ "${1:-}" == -- ]]; then shift; fi
+[[ -d "$project" ]] || { echo "Not a directory: $project" >&2; exit 1; }
+
+# Prevent an accidental mount of the host root, home, or an ancestor of home.
+if [[ "$project" == / || "$project" == "$HOME" || "$HOME/" == "$project/"* ]]; then
+  echo "Refusing to mount your home directory or one of its ancestors." >&2
+  exit 1
+fi
+
+slot="${PI_SANDBOX_SLOT:-main}"
+digest="$(printf '%s\0%s' "$project" "$slot" | sha256sum)"
+name="pi-${digest:0:20}"
+if [[ "$action" == name ]]; then printf '%s\n' "$name"; exit 0; fi
+command -v sbx >/dev/null || { echo "Install docker-sbx first." >&2; exit 1; }
+
+case "$action" in
+  stop) exec sbx stop "$name" ;;
+  rm) exec sbx rm "$name" ;;
+esac
+
+kit="${PI_SANDBOX_KIT:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit}"
+[[ -f "$kit/spec.yaml" ]] || { echo "Missing kit: $kit/spec.yaml" >&2; exit 1; }
+[[ -x "$HOME/.pi/agent/bin/pi" && -f "$HOME/.pi/agent/install/current-version" ]] || {
+  echo 'This launcher expects the managed Pi install under ~/.pi/agent.' >&2
+  exit 1
+}
+
+# A linked worktree, external git-dir, or repository subdirectory needs access
+# outside this mount for Git to work. Do not silently expose that extra path.
+gitdir="$(git -C "$project" rev-parse --absolute-git-dir 2>/dev/null || true)"
+if [[ -n "$gitdir" && "$gitdir" != "$project/"* ]]; then
+  echo "Git metadata is outside the selected directory: $gitdir" >&2
+  echo 'Use the main repository root or a standalone clone instead.' >&2
+  exit 1
+fi
+
+fresh=0
+if ! sbx inspect "$name" >/dev/null 2>&1; then
+  create_args=(--name "$name" --skills off --static-mcp none)
+  if [[ -n "${PI_SANDBOX_IMAGE:-}" ]]; then
+    create_args+=(--kit-arg "image=$PI_SANDBOX_IMAGE" --pull never)
+  fi
+  sbx create "${create_args[@]}" "$kit" "$project"
+  fresh=1
+fi
+
+sync_pi() {
+  # Stream files, not credentials in command arguments. No host config mount.
+  # Keep sandbox-local sessions, but replace its config/packages/managed Pi.
+  # Close host Pi while copying to avoid racing auth/package writes.
+  tar -C "$HOME/.pi" \
+    --exclude='agent/sessions' \
+    --exclude='agent/web-search-cache' \
+    --exclude='agent/mcp.log' --exclude='agent/mcp.log.1' \
+    -cf - agent |
+    sbx exec -i --user root "$name" bash -c '
+      set -eu
+      stage="$(mktemp -d /home/agent/.pi-seed.XXXXXX)"
+      trap '\''rm -rf -- "$stage"'\'' EXIT
+      tar -xf - -C "$stage"
+      test -x "$stage/agent/bin/pi"
+      mkdir -p /home/agent/.pi
+      if [ -d /home/agent/.pi/agent/sessions ]; then
+        mv /home/agent/.pi/agent/sessions "$stage/agent/sessions"
+      fi
+      rm -rf /home/agent/.pi/agent
+      mv "$stage/agent" /home/agent/.pi/agent
+      chown -R agent:agent /home/agent/.pi
+      ln -sfn /home/agent/.pi/agent/bin/pi /usr/local/bin/pi
+    '
+  # Copy identity, not host credential-helper commands or signing-key paths.
+  for key in user.name user.email; do
+    value="$(git -C "$project" config --get "$key" || true)"
+    if [[ -n "$value" ]]; then
+      sbx exec "$name" git config --global "$key" "$value"
+    fi
+  done
+  sbx exec "$name" /home/agent/.pi/agent/bin/pi --version
+}
+
+# Retry initial provisioning after interruption, rather than launching a
+# half-configured sandbox.
+if ((fresh)) || [[ "$action" == sync ]] ||
+   ! sbx exec "$name" test -x /home/agent/.pi/agent/bin/pi; then
+  sync_pi
+fi
+
+if [[ "$action" == shell ]]; then
+  exec sbx exec -it "$name" bash
+fi
+exec sbx run --name "$name" -- "$@"
