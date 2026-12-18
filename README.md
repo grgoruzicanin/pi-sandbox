@@ -4,13 +4,13 @@ Run Pi in a reusable Docker sandbox for each project directory. Edits to the mou
 
 ## Install
 
-Requires Bash, Git, `tar`, GNU coreutils, Docker Sandboxes (`sbx`), and a managed Pi installation under `~/.pi/agent`.
+Requires Bash, Git, `tar`, GNU coreutils, Docker Sandboxes (`sbx`) with v3 workload kit support, and a managed Pi installation under `~/.pi/agent`.
 
 From this repository, run:
 
 ```bash
 install -Dm755 pi-sandbox ~/.local/bin/pi-sandbox
-install -Dm644 pi-sandbox-kit/spec.yaml "${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit/spec.yaml"
+install -Dm644 pi-sandbox-kit/pi-sandbox-kit.yaml "${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit/kit.yaml"
 ```
 
 Ensure `~/.local/bin` is on your `PATH`. Then run `pi-sandbox` from your project root.
@@ -58,5 +58,5 @@ Only enable this for trusted sandboxes: they can act as your GitHub account. The
 | --- | --- |
 | `PI_SANDBOX_SLOT` | Select a separate sandbox for the same directory (default: `main`). |
 | `PI_SANDBOX_SYNC_GH` | Set to `1` to configure GitHub proxy authentication on first launch, `--sync`, and `--sync-only` (off by default). |
-| `PI_SANDBOX_IMAGE` | Use a local image when creating a sandbox instead of pulling `docker.io/sbx/shell-image:latest`. |
+| `PI_SANDBOX_IMAGE` | Override the kit's base image (default: `docker.io/sbx/shell-image:latest`). The kit builder must be able to access the image. |
 | `PI_SANDBOX_KIT` | Override the kit directory (default: `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`). |

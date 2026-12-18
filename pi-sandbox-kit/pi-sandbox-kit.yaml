@@ -1,0 +1,36 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: workload
+displayName: Pi with a copied host configuration
+description: Whole-process Pi isolation without extra model-facing tools.
+
+args:
+  image:
+    buildArg: BASE_IMAGE
+    default: docker.io/sbx/shell-image:latest
+    description: Base image containing the agent account and shell tools.
+
+build: |
+  ARG BASE_IMAGE
+  FROM ${BASE_IMAGE}
+  USER agent
+  ENV PI_CODING_AGENT_DIR=/home/agent/.pi/agent
+  ENTRYPOINT ["/home/agent/.pi/agent/bin/pi"]
+
+capabilities:
+  - type: com.docker.sandbox/sbx@1
+
+  # Keep Docker's runtime guidance out of Pi's automatic AGENTS.md discovery.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      filename: SBX-RUNTIME.md
+
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        # Allows web research, provider/OAuth calls and package downloads.
+        # This is not a network/LAN isolation policy.
+        allow:
+          - "**:80"
+          - "**:443"
+          - "github.com:22"

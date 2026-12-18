@@ -27,7 +27,7 @@ check_project() {
 
 check_launch_requirements() {
   local gitdir
-  [[ -f "$kit/spec.yaml" ]] || die "Missing kit: $kit/spec.yaml"
+  [[ -d "$kit" ]] || die "Missing kit directory: $kit"
   if [[ ! -x "$HOME/.pi/agent/bin/pi" || ! -f "$HOME/.pi/agent/install/current-version" ]]; then
     die 'This launcher expects the managed Pi install under ~/.pi/agent.'
   fi
