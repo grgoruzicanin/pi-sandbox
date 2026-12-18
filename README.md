@@ -28,6 +28,7 @@ pi-sandbox [ACTION] [DIRECTORY] [-- PI_ARGUMENTS...]
 | `pi-sandbox` | Create or reuse the sandbox and launch Pi. |
 | `pi-sandbox --name` | Print the sandbox name without creating it. |
 | `pi-sandbox --sync` | Replace the sandbox’s Pi setup from the host, preserve sandbox sessions, and launch Pi. |
+| `pi-sandbox --sync-only` | Do the same sync without launching Pi. Create the sandbox if needed. |
 | `pi-sandbox --shell` | Create or reuse the sandbox and open Bash. |
 | `pi-sandbox --stop` | Stop the sandbox without removing it. |
 | `pi-sandbox --rm` | Remove the sandbox, including its local sessions. |
@@ -35,7 +36,9 @@ pi-sandbox [ACTION] [DIRECTORY] [-- PI_ARGUMENTS...]
 
 To pass arguments to Pi, specify the directory before `--`, for example `pi-sandbox . -- --help`.
 
-**First launch and `--sync`** copy the host Pi installation, settings, and credentials, but not host sessions. Close host Pi before copying. The bundled kit allows outbound traffic on ports 80 and 443 and SSH to GitHub.
+**First launch, `--sync`, and `--sync-only`** copy the host Pi installation, settings, and credentials, but not host sessions. Close host Pi before copying. Both sync commands exit with an error if Pi is running in the target sandbox or if the sandbox cannot check for it using `pgrep`.
+
+The bundled kit allows outbound traffic on ports 80 and 443 and SSH to GitHub.
 
 ## Environment variables
 

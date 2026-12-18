@@ -4,9 +4,11 @@ set -Eeuo pipefail
 usage() {
   printf '%s\n' \
     'Usage: pi-sandbox [ACTION] [DIRECTORY] [-- PI_ARGUMENTS...]' \
-    'Actions: --name, --sync, --shell, --stop, --rm' \
+    'Actions: --name, --sync, --sync-only, --shell, --stop, --rm' \
     'Default: create/reuse the directory sandbox and launch Pi.' \
     '--sync replaces its Pi setup with a fresh host copy, then launches Pi.' \
+    '--sync-only does the same without launching Pi.' \
+    'Exit Pi in the target sandbox before syncing.' \
     'Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT'
 }
 
@@ -47,6 +49,18 @@ create_sandbox() {
 
 sync_pi() {
   local key value
+  # Run inside the target sandbox. Only pgrep status 1 means no match.
+  local check_idle='
+    if pgrep -x pi >/dev/null; then
+      echo "Cannot sync: Pi is running in this sandbox. Exit Pi and retry." >&2
+      exit 1
+    elif [[ $? != 1 ]]; then
+      echo "Cannot sync: failed to check for Pi in this sandbox." >&2
+      exit 1
+    fi
+  '
+  sbx exec --user root "$name" bash -c "$check_idle"
+
   # Stream credentials over stdin, not in command arguments. Close host Pi
   # during sync to avoid racing auth or package writes.
   tar -C "$HOME/.pi" \
@@ -64,6 +78,9 @@ sync_pi() {
 
       tar -xf - -C "$stage"
       test -x "$stage/agent/bin/pi"
+
+      # Pi may have started while the host copy was streaming.
+      '"$check_idle"'
 
       # Carry sandbox-local sessions into the replacement install.
       mkdir -p "$pi_home"
@@ -89,7 +106,7 @@ sync_pi() {
 action=run
 case "${1:-}" in
   --help|-h) usage; exit 0 ;;
-  --name|--sync|--shell|--stop|--rm) action="${1#--}"; shift ;;
+  --name|--sync|--sync-only|--shell|--stop|--rm) action="${1#--}"; shift ;;
 esac
 
 project="$(realpath -e -- "${1:-.}")"
@@ -117,12 +134,13 @@ check_launch_requirements
 if ! sbx inspect "$name" >/dev/null 2>&1; then
   create_sandbox
   sync_pi
-elif [[ "$action" == sync ]] || ! sbx exec "$name" test -x "$sandbox_pi"; then
+elif [[ "$action" == sync || "$action" == sync-only ]] || ! sbx exec "$name" test -x "$sandbox_pi"; then
   # A previous launch may have stopped between creation and installation.
   sync_pi
 fi
 
-if [[ "$action" == shell ]]; then
-  exec sbx exec -it "$name" bash
-fi
+case "$action" in
+  sync-only) exit 0 ;;
+  shell) exec sbx exec -it "$name" bash ;;
+esac
 exec sbx run --name "$name" -- "$@"
