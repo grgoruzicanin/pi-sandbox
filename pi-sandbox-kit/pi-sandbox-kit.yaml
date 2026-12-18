@@ -20,6 +20,9 @@ build: |
 capabilities:
   - type: com.docker.sandbox/sbx@1
 
+  - type: com.docker.sandbox/git-identity@1
+    optional: true
+
   # Keep Docker's runtime guidance out of Pi's automatic AGENTS.md discovery.
   - type: com.docker.sandbox/agent-context@1
     config:

@@ -40,6 +40,17 @@ To pass arguments to Pi, specify the directory before `--`, for example `pi-sand
 
 The bundled kit allows outbound traffic on ports 80 and 443 and SSH to GitHub.
 
+## Git identity
+
+`sbx` sets the sandbox's Git name and email at creation when both are available on the host. Neither `--sync` nor `--sync-only` changes them. To update the defaults without losing sessions, open `pi-sandbox --shell` and run:
+
+```bash
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
+Repository-local Git settings take precedence over these defaults.
+
 ## GitHub authentication
 
 After running `gh auth login` on the host, run this from the project root:

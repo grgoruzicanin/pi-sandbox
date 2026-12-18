@@ -75,7 +75,6 @@ sync_gh() {
 }
 
 sync_pi() {
-  local key value
   # Run inside the target sandbox. Only pgrep status 1 means no match.
   local check_idle='
     if pgrep -x pi >/dev/null; then
@@ -120,13 +119,6 @@ sync_pi() {
       ln -sfn "$agent_dir/bin/pi" /usr/local/bin/pi
     '
 
-  # Copy identity, not host credential-helper commands or signing-key paths.
-  for key in user.name user.email; do
-    value="$(git -C "$project" config --get "$key" || true)"
-    if [[ -n "$value" ]]; then
-      sbx exec "$name" git config --global "$key" "$value"
-    fi
-  done
   if [[ "${PI_SANDBOX_SYNC_GH:-0}" == 1 ]]; then
     sync_gh
   fi
