@@ -40,10 +40,23 @@ To pass arguments to Pi, specify the directory before `--`, for example `pi-sand
 
 The bundled kit allows outbound traffic on ports 80 and 443 and SSH to GitHub.
 
+## GitHub authentication
+
+After running `gh auth login` on the host, run this from the project root:
+
+```bash
+PI_SANDBOX_SYNC_GH=1 pi-sandbox --sync-only
+```
+
+This requires `gh` on both sides and an `sbx` version supporting `secret set --command --sandbox`. Sync replaces this sandbox’s GitHub secret with a [dynamic host credential](https://docs.docker.com/ai/sandboxes/workflows/authentication/), verifies GitHub API access, and configures Git HTTPS authentication. The host command reads the saved `github.com` login, ignoring `GH_TOKEN` and `GITHUB_TOKEN`. Docker’s proxy uses the real token on the host; the sandbox sees a placeholder. SSH keys and existing remotes are unchanged.
+
+Only enable this for trusted sandboxes: they can act as your GitHub account. The secret persists between launches and Docker caches the token. To remove the sandbox-specific secret, run `sbx secret rm github --sandbox "$(pi-sandbox --name)"` on the host from the project root.
+
 ## Environment variables
 
 | Variable | Purpose |
 | --- | --- |
 | `PI_SANDBOX_SLOT` | Select a separate sandbox for the same directory (default: `main`). |
+| `PI_SANDBOX_SYNC_GH` | Set to `1` to configure GitHub proxy authentication on first launch, `--sync`, and `--sync-only` (off by default). |
 | `PI_SANDBOX_IMAGE` | Use a local image when creating a sandbox instead of pulling `docker.io/sbx/shell-image:latest`. |
 | `PI_SANDBOX_KIT` | Override the kit directory (default: `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`). |

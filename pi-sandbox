@@ -9,6 +9,7 @@ usage() {
     '--sync replaces its Pi setup with a fresh host copy, then launches Pi.' \
     '--sync-only does the same without launching Pi.' \
     'Exit Pi in the target sandbox before syncing.' \
+    'Set PI_SANDBOX_SYNC_GH=1 to include the host github.com login on sync.' \
     'Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT'
 }
 
@@ -45,6 +46,32 @@ create_sandbox() {
     create_args+=(--kit-arg "image=$PI_SANDBOX_IMAGE" --pull never)
   fi
   sbx create "${create_args[@]}" "$kit" "$project"
+}
+
+sync_gh() {
+  command -v gh >/dev/null || die "GitHub sync requires gh on the host."
+  sbx exec "$name" gh --version >/dev/null ||
+    die "GitHub sync requires gh in the sandbox."
+
+  # Let the sbx proxy resolve the saved login on the host, not in the sandbox.
+  sbx secret set github --sandbox "$name" --force \
+    --command 'env -u GH_TOKEN -u GITHUB_TOKEN gh auth token --hostname github.com'
+
+  # Migrate the previous launcher wrapper only after native auth works.
+  sbx exec "$name" bash -eu -c '
+    wrapper="$HOME/.local/bin/gh"
+    binary="$(command -v gh)"
+    if [[ "$binary" == "$wrapper" ]] && cmp -s "$wrapper" <(
+      printf "#!/bin/bash\nexec env -u GH_TOKEN -u GITHUB_TOKEN /usr/bin/gh \"\$@\"\n"
+    ); then
+      /usr/bin/gh api user --silent
+      rm -- "$wrapper"
+      echo "Removed old gh wrapper. See README for saved token cleanup." >&2
+    else
+      gh api user --silent
+    fi
+    gh auth setup-git --hostname github.com
+  '
 }
 
 sync_pi() {
@@ -100,6 +127,9 @@ sync_pi() {
       sbx exec "$name" git config --global "$key" "$value"
     fi
   done
+  if [[ "${PI_SANDBOX_SYNC_GH:-0}" == 1 ]]; then
+    sync_gh
+  fi
   sbx exec "$name" "$sandbox_pi" --version
 }
 
