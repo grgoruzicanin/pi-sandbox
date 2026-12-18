@@ -31,9 +31,4 @@ capabilities:
   - type: com.docker.sandbox/network-policy@1
     config:
       runtime:
-        # Allows web research, provider/OAuth calls and package downloads.
-        # This is not a network/LAN isolation policy.
-        allow:
-          - "**:80"
-          - "**:443"
-          - "github.com:22"
+        allow: ["**"]

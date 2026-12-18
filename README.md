@@ -38,7 +38,7 @@ To pass arguments to Pi, specify the directory before `--`, for example `pi-sand
 
 **First launch, `--sync`, and `--sync-only`** copy the host Pi installation, settings, and credentials, but not host sessions. Close host Pi before copying. Both sync commands exit with an error if Pi is running in the target sandbox or if the sandbox cannot check for it using `pgrep`.
 
-The bundled kit allows outbound traffic on ports 80 and 443 and SSH to GitHub.
+The bundled kit allows outbound TCP connections to any host and port. This can expose services on your local network. Host and organization policies still apply. UDP requires [separate host configuration](https://docs.docker.com/ai-governance/local/network-rules/#allow-outbound-udp).
 
 ## Git identity
 
