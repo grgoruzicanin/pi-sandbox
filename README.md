@@ -135,6 +135,8 @@ Only enable this for trusted sandboxes: they can act as your GitHub account. The
 | `PI_SANDBOX_IMAGE` | Override the kit's base image (default: `docker.io/sbx/shell-image:latest`). The kit builder must be able to access the image. |
 | `PI_SANDBOX_KIT` | Override the kit directory (default: `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`). |
 
+Custom images must provide the `agent` account, Bash, GNU coreutils (including `mktemp` and `mv -T`) or compatible tools, `tar`, `flock`, and `pgrep`. GitHub authentication additionally requires `gh`.
+
 ## Uninstallation
 
 Removing the launcher leaves the kit, sandboxes, and sessions intact. If you also want to remove sandboxes, do that **before** removing the launcher.
