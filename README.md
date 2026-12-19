@@ -17,6 +17,8 @@ Launching Pi, opening a shell, or syncing also requires Git and a managed Pi ins
 
 Tested with Docker Sandboxes (`sbx`) v0.56.0. Check your installed version with `sbx version`.
 
+**Upgrading?** The commands below overwrite the installed `kit.yaml` and `sync-paths.txt`. Back up any changes first, then reapply them before launching or syncing. The default `sync-paths.txt` re-enables copying saved Pi and MCP credentials.
+
 From this repository, run:
 
 ```bash
