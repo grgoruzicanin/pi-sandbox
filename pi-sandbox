@@ -58,21 +58,8 @@ sync_gh() {
   sbx secret set github --sandbox "$name" --force \
     --command 'env -u GH_TOKEN -u GITHUB_TOKEN gh auth token --hostname github.com'
 
-  # Migrate the previous launcher wrapper only after native auth works.
-  sbx exec "$name" bash -eu -c '
-    wrapper="$HOME/.local/bin/gh"
-    binary="$(command -v gh)"
-    if [[ "$binary" == "$wrapper" ]] && cmp -s "$wrapper" <(
-      printf "#!/bin/bash\nexec env -u GH_TOKEN -u GITHUB_TOKEN /usr/bin/gh \"\$@\"\n"
-    ); then
-      /usr/bin/gh api user --silent
-      rm -- "$wrapper"
-      echo "Removed old gh wrapper. See README for saved token cleanup." >&2
-    else
-      gh api user --silent
-    fi
-    gh auth setup-git --hostname github.com
-  '
+  sbx exec "$name" gh api user --silent
+  sbx exec "$name" gh auth setup-git --hostname github.com
 }
 
 sync_pi() {
