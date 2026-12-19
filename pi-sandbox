@@ -28,7 +28,7 @@ require_command() {
 
 check_project() {
   local home
-  home="$(realpath -e -- "$HOME")"
+  IFS= read -r -d '' home < <(realpath -ez -- "$HOME")
 
   [[ -d "$project" ]] || die "Not a directory: $project"
   if [[ "$project" == / || "$project" == "$home" || "$home/" == "$project/"* ]]; then
@@ -238,7 +238,8 @@ if (($#)); then
   esac
 fi
 require_command realpath
-project="$(realpath -e -- "$directory")"
+# Command substitution would strip trailing newlines from the resolved path.
+IFS= read -r -d '' project < <(realpath -ez -- "$directory")
 check_project
 
 require_command sha256sum
