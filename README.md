@@ -25,7 +25,20 @@ install -Dm644 pi-sandbox-kit/pi-sandbox-kit.yaml "${XDG_CONFIG_HOME:-$HOME/.con
 install -Dm644 pi-sandbox-kit/sync-paths.txt "${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit/sync-paths.txt"
 ```
 
-Ensure `~/.local/bin` is on your `PATH`. Then run `pi-sandbox` from your project root.
+Ensure `~/.local/bin` is on your `PATH`.
+
+## Quick start
+
+From your project root, choose one of these commands:
+
+```bash
+cd ~/Projects/my-project
+
+pi-sandbox                 # Launch Pi
+pi-sandbox -- --continue   # Continue the latest sandbox session
+pi-sandbox --shell         # Open Bash in the sandbox
+pi-sandbox --sync-only     # Refresh the sandbox’s Pi setup without launching Pi
+```
 
 ## Commands
 
@@ -121,3 +134,30 @@ Only enable this for trusted sandboxes: they can act as your GitHub account. The
 | `PI_SANDBOX_SYNC_GH` | Set to `1` to configure GitHub proxy authentication on first launch, `--sync`, and `--sync-only` (off by default). |
 | `PI_SANDBOX_IMAGE` | Override the kit's base image (default: `docker.io/sbx/shell-image:latest`). The kit builder must be able to access the image. |
 | `PI_SANDBOX_KIT` | Override the kit directory (default: `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`). |
+
+## Uninstallation
+
+Removing the launcher leaves the kit, sandboxes, and sessions intact. If you also want to remove sandboxes, do that **before** removing the launcher.
+
+### Sandboxes and volumes (optional)
+
+From each project root, use the same `PI_SANDBOX_SLOT` you used to launch Pi. Stop the sandbox with `pi-sandbox --stop`, then choose **one**:
+
+- `pi-sandbox --rm` removes the sandbox but keeps its volumes and saved sessions.
+- `pi-sandbox --rm --volumes` **permanently deletes the sandbox and all its volumes, including saved sessions**. Back up anything you want to keep first.
+
+If you already removed the sandbox but kept its volumes, use `sbx volume ls` to identify them. Only run `sbx volume rm VOLUME_NAME` after confirming which volume you want to delete.
+
+### Installed kit (optional)
+
+Review `kit.yaml` and `sync-paths.txt` in `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`. Back up any customizations, then delete just those two files if you no longer need them. Leave any separate `PI_SANDBOX_KIT` directory untouched.
+
+### Launcher
+
+```bash
+rm ~/.local/bin/pi-sandbox
+```
+
+## License
+
+[MIT](LICENSE)
