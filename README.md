@@ -4,7 +4,11 @@ Run Pi in a reusable Docker sandbox for each project directory. Edits to the mou
 
 ## Install
 
-Requires Bash, Git, `tar`, GNU coreutils, Docker Sandboxes (`sbx`) with retained local kit volumes, and a managed Pi installation under `~/.pi/agent`.
+`--help` needs only Bash. `--name` also needs GNU coreutils (`realpath` and `sha256sum`). All other actions additionally require Docker Sandboxes (`sbx`) with retained local kit volumes.
+
+Launching Pi, opening a shell, or syncing also requires Git and a managed Pi installation under `~/.pi/agent`. Syncs, including the first launch, require `tar`.
+
+Tested with Docker Sandboxes (`sbx`) v0.56.0. Check your installed version with `sbx version`.
 
 From this repository, run:
 

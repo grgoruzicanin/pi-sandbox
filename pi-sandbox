@@ -22,6 +22,10 @@ die() {
   exit 1
 }
 
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
+}
+
 check_project() {
   local home
   home="$(realpath -e -- "$HOME")"
@@ -34,6 +38,7 @@ check_project() {
 
 check_launch_requirements() {
   local gitdir
+  require_command git
   [[ -d "$kit" ]] || die "Missing kit directory: $kit"
   [[ -f "$kit/sync-paths.txt" && -r "$kit/sync-paths.txt" ]] ||
     die "Missing or unreadable kit manifest: $kit/sync-paths.txt"
@@ -57,8 +62,14 @@ create_sandbox() {
   sbx create "${create_args[@]}" "$kit" "$project"
 }
 
+check_sync_requirements() {
+  require_command tar
+  if [[ "${PI_SANDBOX_SYNC_GH:-0}" == 1 ]]; then
+    require_command gh
+  fi
+}
+
 sync_gh() {
-  command -v gh >/dev/null || die "GitHub sync requires gh on the host."
   sbx exec "$name" gh --version >/dev/null ||
     die "GitHub sync requires gh in the sandbox."
 
@@ -179,9 +190,11 @@ if (($#)); then
     *) die "Unexpected argument: $1" "$hint" ;;
   esac
 fi
+require_command realpath
 project="$(realpath -e -- "$directory")"
 check_project
 
+require_command sha256sum
 slot="${PI_SANDBOX_SLOT:-main}"
 digest="$(printf '%s\0%s' "$project" "$slot" | sha256sum)"
 name="pi-${digest:0:20}"
@@ -190,7 +203,7 @@ if [[ "$action" == name ]]; then
   exit 0
 fi
 
-command -v sbx >/dev/null || die "Install docker-sbx first."
+require_command sbx
 case "$action" in
   stop) exec sbx stop "$name" ;;
   rm)
@@ -209,10 +222,12 @@ sandbox_pi=/home/agent/.pi/agent/bin/pi
 check_launch_requirements
 
 if ! sbx inspect "$name" >/dev/null 2>&1; then
+  check_sync_requirements
   create_sandbox
   sync_pi
 elif [[ "$action" == sync || "$action" == sync-only ]] || ! sbx exec "$name" test -x "$sandbox_pi"; then
   # A previous launch may have stopped between creation and installation.
+  check_sync_requirements
   sync_pi
 fi
 
