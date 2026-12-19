@@ -20,6 +20,17 @@ Exit Pi in the target sandbox before syncing.
 Set PI_SANDBOX_SYNC_GH=1 to include the host github.com login on sync.
 Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT`
 
+const (
+	actionRun      = "run"
+	actionHelp     = "help"
+	actionName     = "name"
+	actionSync     = "sync"
+	actionSyncOnly = "sync-only"
+	actionShell    = "shell"
+	actionStop     = "stop"
+	actionRemove   = "rm"
+)
+
 type options struct {
 	action, directory string
 	volumes           bool
@@ -27,20 +38,21 @@ type options struct {
 }
 
 func parse(args []string) (options, error) {
-	o := options{action: "run", directory: "."}
+	o := options{action: actionRun, directory: "."}
 	if len(args) > 0 {
 		switch args[0] {
-		case "--help", "-h":
+		case "--" + actionHelp, "-h":
 			if len(args) != 1 {
 				return o, fmt.Errorf("Usage: pi-sandbox %s", args[0])
 			}
-			o.action = "help"
+			o.action = actionHelp
 			return o, nil
-		case "--name", "--sync", "--sync-only", "--shell", "--stop", "--rm":
+		case "--" + actionName, "--" + actionSync, "--" + actionSyncOnly,
+			"--" + actionShell, "--" + actionStop, "--" + actionRemove:
 			o.action, args = args[0][2:], args[1:]
 		}
 	}
-	if o.action == "rm" && len(args) > 0 && args[0] == "--volumes" {
+	if o.action == actionRemove && len(args) > 0 && args[0] == "--volumes" {
 		o.volumes, args = true, args[1:]
 	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -50,7 +62,7 @@ func parse(args []string) (options, error) {
 		return o, nil
 	}
 	hint := "Run pi-sandbox --help for usage."
-	if o.action == "run" || o.action == "sync" {
+	if o.action == actionRun || o.action == actionSync {
 		if args[0] == "--" {
 			o.piArgs = args[1:]
 			return o, nil
@@ -70,7 +82,7 @@ func Run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if o.action == "help" {
+	if o.action == actionHelp {
 		fmt.Println(usage)
 		return nil
 	}
@@ -79,18 +91,18 @@ func Run(args []string) error {
 		return err
 	}
 	switch o.action {
-	case "name":
+	case actionName:
 		fmt.Println(s.Name())
 		return nil
-	case "stop":
+	case actionStop:
 		return s.Stop()
-	case "rm":
+	case actionRemove:
 		return s.Remove(o.volumes)
-	case "sync-only":
+	case actionSyncOnly:
 		return s.Sync()
-	case "shell":
+	case actionShell:
 		return s.Shell()
 	default:
-		return s.Launch(o.action == "sync", o.piArgs)
+		return s.Launch(o.action == actionSync, o.piArgs)
 	}
 }
