@@ -100,7 +100,6 @@ sync_pi() {
       rm -rf "$agent_dir"
       mv "$stage/agent" "$agent_dir"
       chown -R agent:agent "$pi_home"
-      ln -sfn "$agent_dir/bin/pi" /usr/local/bin/pi
     '
 
   if [[ "${PI_SANDBOX_SYNC_GH:-0}" == 1 ]]; then

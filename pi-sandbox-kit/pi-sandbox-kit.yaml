@@ -16,6 +16,7 @@ build: |
   USER agent
   ENV PI_CODING_AGENT_DIR=/home/agent/.pi/agent
   ENV PI_CODING_AGENT_SESSION_DIR=/home/agent/.pi-sessions
+  ENV PATH="${PI_CODING_AGENT_DIR}/bin:${PATH}"
   ENTRYPOINT ["/home/agent/.pi/agent/bin/pi"]
 
 capabilities:
