@@ -221,7 +221,9 @@ kit="${PI_SANDBOX_KIT:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit}"
 sandbox_pi=/home/agent/.pi/agent/bin/pi
 check_launch_requirements
 
-if ! sbx inspect "$name" >/dev/null 2>&1; then
+# Let listing failures abort before checking for an exact name match.
+sandboxes="$(sbx ls -q)"
+if [[ $'\n'"$sandboxes"$'\n' != *$'\n'"$name"$'\n'* ]]; then
   check_sync_requirements
   create_sandbox
   sync_pi
