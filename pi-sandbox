@@ -56,6 +56,8 @@ check_launch_requirements() {
 
 create_sandbox() {
   local -a create_args=(--name "$name" --skills off --static-mcp none)
+  [[ -f "$kit/kit.yaml" && -r "$kit/kit.yaml" ]] ||
+    die "Missing or unreadable kit definition: $kit/kit.yaml"
   if [[ -n "${PI_SANDBOX_IMAGE:-}" ]]; then
     create_args+=(--kit-arg "image=$PI_SANDBOX_IMAGE" --pull never)
   fi
