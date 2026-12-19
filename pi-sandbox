@@ -62,6 +62,19 @@ create_sandbox() {
   sbx create "${create_args[@]}" "$kit" "$project"
 }
 
+pi_installation_status() {
+  sbx exec "$name" bash -c '
+    if [[ -x "$1" ]]; then
+      echo installed
+    elif [[ -e "$1" || -L "$1" ]]; then
+      echo "Cannot execute $1 in the sandbox." >&2
+      exit 1
+    else
+      echo missing
+    fi
+  ' bash "$sandbox_pi"
+}
+
 check_sync_requirements() {
   require_command tar
   if [[ "${PI_SANDBOX_SYNC_GH:-0}" == 1 ]]; then
@@ -227,10 +240,19 @@ if [[ $'\n'"$sandboxes"$'\n' != *$'\n'"$name"$'\n'* ]]; then
   check_sync_requirements
   create_sandbox
   sync_pi
-elif [[ "$action" == sync || "$action" == sync-only ]] || ! sbx exec "$name" test -x "$sandbox_pi"; then
-  # A previous launch may have stopped between creation and installation.
+elif [[ "$action" == sync || "$action" == sync-only ]]; then
   check_sync_requirements
   sync_pi
+else
+  # A failed probe must not replace an existing installation.
+  installation="$(pi_installation_status)"
+  case "$installation" in
+    installed) ;;
+    missing)
+      check_sync_requirements
+      sync_pi ;;
+    *) die "Unexpected Pi installation status from sandbox: $name" ;;
+  esac
 fi
 
 case "$action" in
