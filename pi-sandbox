@@ -8,6 +8,7 @@ usage() {
     'Default: create/reuse the directory sandbox and launch Pi.' \
     '--sync replaces its Pi setup with a fresh host copy, then launches Pi.' \
     '--sync-only does the same without launching Pi.' \
+    '--rm keeps volumes. Use --rm --volumes to delete them, including sessions.' \
     'Exit Pi in the target sandbox before syncing.' \
     'Set PI_SANDBOX_SYNC_GH=1 to include the host github.com login on sync.' \
     'Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT'
@@ -108,11 +109,7 @@ sync_pi() {
       # Pi may have started while the host copy was streaming.
       '"$check_idle"'
 
-      # Carry sandbox-local sessions into the replacement install.
       mkdir -p "$pi_home"
-      if [[ -d "$agent_dir/sessions" ]]; then
-        mv "$agent_dir/sessions" "$stage/agent/sessions"
-      fi
       rm -rf "$agent_dir"
       mv "$stage/agent" "$agent_dir"
       chown -R agent:agent "$pi_home"
@@ -126,13 +123,21 @@ sync_pi() {
 }
 
 action=run
+remove_volumes=0
 case "${1:-}" in
   --help|-h) usage; exit 0 ;;
   --name|--sync|--sync-only|--shell|--stop|--rm) action="${1#--}"; shift ;;
 esac
 
+if [[ "$action" == rm && "${1:-}" == --volumes ]]; then
+  remove_volumes=1
+  shift
+fi
 project="$(realpath -e -- "${1:-.}")"
 if (($#)); then shift; fi
+if [[ "$action" == rm && $# != 0 ]]; then
+  die 'Usage: pi-sandbox --rm [--volumes] [DIRECTORY]'
+fi
 if [[ "${1:-}" == -- ]]; then shift; fi
 check_project
 
@@ -146,7 +151,16 @@ fi
 
 command -v sbx >/dev/null || die "Install docker-sbx first."
 case "$action" in
-  stop|rm) exec sbx "$action" "$name" ;;
+  stop) exec sbx stop "$name" ;;
+  rm)
+    if (( ! remove_volumes )); then exec sbx rm "$name"; fi
+    volumes="$(sbx volume ls -q --sandbox "$name")"
+    sbx rm "$name"
+    if [[ -n "$volumes" ]]; then
+      mapfile -t names <<< "$volumes"
+      exec sbx volume rm --force "${names[@]}"
+    fi
+    exit 0 ;;
 esac
 
 kit="${PI_SANDBOX_KIT:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit}"

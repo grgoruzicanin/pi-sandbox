@@ -4,7 +4,7 @@ Run Pi in a reusable Docker sandbox for each project directory. Edits to the mou
 
 ## Install
 
-Requires Bash, Git, `tar`, GNU coreutils, Docker Sandboxes (`sbx`) with v3 workload kit support, and a managed Pi installation under `~/.pi/agent`.
+Requires Bash, Git, `tar`, GNU coreutils, Docker Sandboxes (`sbx`) with retained local kit volumes, and a managed Pi installation under `~/.pi/agent`.
 
 From this repository, run:
 
@@ -31,7 +31,8 @@ pi-sandbox [ACTION] [DIRECTORY] [-- PI_ARGUMENTS...]
 | `pi-sandbox --sync-only` | Do the same sync without launching Pi. Create the sandbox if needed. |
 | `pi-sandbox --shell` | Create or reuse the sandbox and open Bash. |
 | `pi-sandbox --stop` | Stop the sandbox without removing it. |
-| `pi-sandbox --rm` | Remove the sandbox, including its local sessions. |
+| `pi-sandbox --rm` | Remove the sandbox and keep its volumes, including Pi sessions. |
+| `pi-sandbox --rm --volumes` | Remove the sandbox and permanently delete all its volumes, including Pi sessions. |
 | `pi-sandbox -h`, `pi-sandbox --help` | Show help. |
 
 To pass arguments to Pi, specify the directory before `--`, for example `pi-sandbox . -- --help`.
@@ -39,6 +40,18 @@ To pass arguments to Pi, specify the directory before `--`, for example `pi-sand
 **First launch, `--sync`, and `--sync-only`** copy the host Pi installation, settings, and credentials, but not host sessions. Close host Pi before copying. Both sync commands exit with an error if Pi is running in the target sandbox or if the sandbox cannot check for it using `pgrep`.
 
 The bundled kit allows outbound TCP connections to any host and port. This can expose services on your local network. Host and organization policies still apply. UDP requires [separate host configuration](https://docs.docker.com/ai-governance/local/network-rules/#allow-outbound-udp).
+
+## Sessions
+
+The bundled kit stores Pi sessions in a private `sbx` volume at `/home/agent/.pi-sessions`, outside the installation replaced by sync. To rebuild the sandbox without losing history:
+
+```bash
+pi-sandbox --stop
+pi-sandbox --rm
+pi-sandbox
+```
+
+On the same machine, launching from the same project path with the same `PI_SANDBOX_SLOT` automatically reattaches the volume. Use `/resume` in Pi to choose a conversation, or `pi-sandbox . -- --continue` to continue the latest one. A custom `--session-dir` outside the volume is not preserved.
 
 ## Git identity
 
