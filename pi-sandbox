@@ -42,7 +42,8 @@ check_launch_requirements() {
   [[ -d "$kit" ]] || die "Missing kit directory: $kit"
   [[ -f "$kit/sync-paths.txt" && -r "$kit/sync-paths.txt" ]] ||
     die "Missing or unreadable kit manifest: $kit/sync-paths.txt"
-  if [[ ! -x "$HOME/.pi/agent/bin/pi" || ! -f "$HOME/.pi/agent/install/current-version" ]]; then
+  if [[ ! -f "$HOME/.pi/agent/bin/pi" || ! -x "$HOME/.pi/agent/bin/pi" ||
+        ! -f "$HOME/.pi/agent/install/current-version" ]]; then
     die 'This launcher expects the managed Pi install under ~/.pi/agent.'
   fi
 
@@ -66,7 +67,7 @@ create_sandbox() {
 
 pi_installation_status() {
   sbx exec "$name" bash -c '
-    if [[ -x "$1" ]]; then
+    if [[ -f "$1" && -x "$1" ]]; then
       echo installed
     elif [[ -e "$1" || -L "$1" ]]; then
       echo "Cannot execute $1 in the sandbox." >&2
