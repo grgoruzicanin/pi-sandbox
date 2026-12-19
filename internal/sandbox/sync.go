@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -48,7 +47,7 @@ func (s *Sandbox) agentDir() (string, error) {
 	resolved, err := resolve(dir)
 	// A global Pi may not have created its agent directory yet. Never let
 	// filepath.Join collapse an unresolved ".." into a different sync root.
-	if os.IsNotExist(err) && !strings.Contains(dir+"/", "/../") {
+	if os.IsNotExist(err) && !strings.Contains(filepath.ToSlash(dir)+"/", "/../") {
 		return filepath.Clean(dir), nil
 	}
 	return resolved, err
@@ -66,11 +65,11 @@ func hostVersion(agent string) (string, error) {
 	var data []byte
 	if os.IsNotExist(err) {
 		// Global npm installations have no managed version file.
-		cmd := exec.Command("pi", "--version")
+		cmd := piVersionCommand()
 		cmd.Dir = agent
 		if _, statErr := os.Stat(agent); os.IsNotExist(statErr) {
 			// Stay outside the project even on a first launch.
-			cmd.Dir = "/"
+			cmd.Dir = filepath.VolumeName(agent) + string(filepath.Separator)
 		}
 		data, err = cmd.Output()
 	} else if err == nil {
@@ -124,7 +123,7 @@ func syncPaths(agent, manifest, version string) (*syncPlan, error) {
 		}
 		path, required := strings.CutPrefix(entry, "!")
 		path = strings.ReplaceAll(path, "{version}", version)
-		if path == "." || !fs.ValidPath(path) || strings.ContainsRune(path, 0) {
+		if path == "." || !fs.ValidPath(path) || !filepath.IsLocal(path) || strings.ContainsAny(path, "\\:\x00") {
 			return nil, fmt.Errorf("Invalid kit sync path: %s", entry)
 		}
 		parts := strings.Split(path, "/")
@@ -132,7 +131,7 @@ func syncPaths(agent, manifest, version string) (*syncPlan, error) {
 		case "bin", "install", "npm", "git":
 			return nil, fmt.Errorf("Sync path conflicts with the sandbox Pi installation: %s", path)
 		}
-		// tar preserves leaf links but follows intermediate ones.
+		// Preserve leaf links, but never follow intermediate ones.
 		parent := agent
 		for _, part := range parts[:len(parts)-1] {
 			parent = filepath.Join(parent, part)
@@ -160,8 +159,7 @@ func syncPaths(agent, manifest, version string) (*syncPlan, error) {
 	return plan, nil
 }
 
-// tar can successfully omit an explicit operand that matches an exclusion.
-// Check the actual members rather than emulating the host tar's matching rules.
+// Check required paths against the actual archive, including exclusions.
 func (p *syncPlan) verifyArchive(r io.Reader) error {
 	missing := make(map[string]bool, len(p.required))
 	for _, path := range p.required {
@@ -188,6 +186,85 @@ func (p *syncPlan) verifyArchive(r io.Reader) error {
 	return nil
 }
 
+func excludedSyncPath(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if part == "node_modules" || part == ".git" {
+			return true
+		}
+		for _, suffix := range []string{".node", ".so", ".dylib", ".dll", ".exe"} {
+			if strings.HasSuffix(part, suffix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *syncPlan) writeArchive(w io.Writer, agent string) error {
+	tw := tar.NewWriter(w)
+	for _, path := range p.paths {
+		if excludedSyncPath(path) {
+			continue
+		}
+		err := filepath.WalkDir(filepath.Join(agent, path), func(full string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			name, err := filepath.Rel(agent, full)
+			if err != nil {
+				return err
+			}
+			if excludedSyncPath(name) {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			var link string
+			if info.Mode()&os.ModeSymlink != 0 {
+				link, err = os.Readlink(full)
+				if err != nil {
+					return err
+				}
+			} else if !info.IsDir() && !info.Mode().IsRegular() {
+				return fmt.Errorf("Unsupported sync file: %s", full)
+			}
+			header, err := tar.FileInfoHeader(info, link)
+			if err != nil {
+				return err
+			}
+			header.Name = filepath.ToSlash(name)
+			if info.IsDir() {
+				header.Name += "/"
+			}
+			if err := tw.WriteHeader(header); err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+			file, err := os.Open(full)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(tw, file)
+			closeErr := file.Close()
+			return errors.Join(copyErr, closeErr)
+		})
+		if err != nil {
+			return fmt.Errorf("archive Pi: %w", err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return fmt.Errorf("archive Pi: %w", err)
+	}
+	return nil
+}
+
 //go:embed guest/sync.sh
 var syncScript string
 
@@ -205,30 +282,14 @@ func (s *Sandbox) syncPi() error {
 		return err
 	}
 
-	// Unlink before writing credentials. A complete-looking archive can still
-	// come from a failed tar, so never stream directly to the guest.
-	archive, err := os.CreateTemp("", "pi-sandbox-*")
+	// Complete and verify the archive before sending any credentials to the guest.
+	archive, cleanup, err := temporaryArchive()
 	if err != nil {
 		return err
 	}
-	defer archive.Close()
-	if err := os.Remove(archive.Name()); err != nil {
+	defer cleanup()
+	if err := plan.writeArchive(archive, s.agent); err != nil {
 		return err
-	}
-	args := []string{"-cf", "-", "--exclude=node_modules", "--exclude=.git",
-		"--exclude=*.node", "--exclude=*.so", "--exclude=*.dylib", "--exclude=*.dll", "--exclude=*.exe"}
-	if len(paths) == 0 {
-		// tar needs an explicit empty file list for an install without config.
-		args = append(args, "-T", os.DevNull)
-	} else {
-		args = append(args, "-C", s.agent)
-	}
-	args = append(args, "--")
-	cmd := exec.Command("tar", append(args, paths...)...)
-	cmd.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
-	cmd.Stdout, cmd.Stderr = archive, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("archive Pi: %w", err)
 	}
 	if err := plan.verifyArchive(io.NewSectionReader(archive, 0, math.MaxInt64)); err != nil {
 		return err
@@ -242,7 +303,7 @@ func (s *Sandbox) syncPi() error {
 			return err
 		}
 	}
-	args = []string{"exec", "-i", s.name, "bash", "-c", syncScript, "bash", guestHome, s.version}
+	args := []string{"exec", "-i", s.name, "bash", "-c", syncScript, "bash", guestHome, s.version}
 	install := sbx(append(args, packages...)...)
 	install.Stdin = archive
 	return install.Run()

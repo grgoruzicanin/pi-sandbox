@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 )
 
 type Sandbox struct {
@@ -31,15 +30,6 @@ func sbx(args ...string) *exec.Cmd {
 	cmd := exec.Command("sbx", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd
-}
-
-// Replace the launcher so sbx owns the terminal, signals and exit status.
-func execSBX(args ...string) error {
-	cmd := sbx(args...)
-	if cmd.Err != nil {
-		return cmd.Err
-	}
-	return syscall.Exec(cmd.Path, cmd.Args, os.Environ())
 }
 
 func output(args ...string) (string, error) {
@@ -122,8 +112,8 @@ func (s *Sandbox) checkLaunch() error {
 	}
 	// Non-repositories are allowed. Never widen a mount to reach Git metadata.
 	if out, err := exec.Command("git", "-C", s.project, "rev-parse", "--absolute-git-dir").Output(); err == nil {
-		dir := strings.TrimSuffix(string(out), "\n")
-		if !strings.HasPrefix(dir, s.project+"/") {
+		dir := filepath.Clean(filepath.FromSlash(strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r")))
+		if !within(s.project, dir) {
 			return fmt.Errorf("Git metadata is outside the selected directory: %s\nUse the main repository root or a standalone clone instead.", dir)
 		}
 	}
@@ -173,9 +163,6 @@ func (s Sandbox) prepare(forceSync bool) error {
 			return fmt.Errorf("Unexpected Pi installation status from sandbox: %s", s.name)
 		}
 	}
-	if err := require("tar"); err != nil {
-		return err
-	}
 	if s.syncGH {
 		if err := require("gh"); err != nil {
 			return err
@@ -204,8 +191,7 @@ func (s *Sandbox) syncGitHub() error {
 		return errors.New("GitHub sync requires gh in the sandbox.")
 	}
 	// The proxy resolves the saved login on the host, not in the sandbox.
-	const credential = "env -u GH_TOKEN -u GITHUB_TOKEN gh auth token --hostname github.com"
-	if err := sbx("secret", "set", "github", "--sandbox", s.name, "--force", "--command", credential).Run(); err != nil {
+	if err := sbx("secret", "set", "github", "--sandbox", s.name, "--force", "--command", githubCredentialCommand()).Run(); err != nil {
 		return err
 	}
 	if err := sbx("exec", s.name, "gh", "api", "user", "--silent").Run(); err != nil {

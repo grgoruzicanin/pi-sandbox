@@ -13,13 +13,15 @@ Run Pi in a reusable Linux Docker sandbox for each project directory.
 
 Build the launcher with **Go 1.22 or later**. The binary embeds the guest scripts. Go is not required at runtime.
 
+The launcher supports Linux, macOS, and Windows hosts. The sandbox itself is always Linux. Running it requires an OS, architecture, and virtualization setup supported by [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/); building and running the default tests do not require a sandbox.
+
 - `--help`, `--version`, and `--name` need only the binary. All other actions require [Docker Sandboxes (`sbx`)](https://docs.docker.com/sandboxes-cli/install/) with retained local kit volumes.
 - Launching Pi, opening a shell, or syncing also requires Git.
-- First launch and sync require Pi (managed or on `PATH`) and `tar` on the host. The sandbox needs access to `pi.dev`, npm, and any Git package remotes.
+- First launch and sync require Pi (managed or on `PATH`) on the host. The sandbox needs access to `pi.dev`, npm, and any Git package remotes.
 
 Tested with Docker Sandboxes (`sbx`) v0.56.0. Check your installed version with `sbx version`.
 
-Clone the repository, then build and install the launcher:
+On Linux or macOS, clone the repository, then build and install the launcher:
 
 ```bash
 git clone https://github.com/grgoruzicanin/pi-sandbox.git
@@ -39,6 +41,24 @@ install -m644 pi-sandbox-kit/sync-paths.txt pi-sandbox-kit/pi-agent-dir.txt "$ki
 ```
 
 Ensure `~/.local/bin` is on your `PATH`.
+
+On Windows, use PowerShell:
+
+```powershell
+git clone https://github.com/grgoruzicanin/pi-sandbox.git
+Set-Location pi-sandbox
+go build -o bin/pi-sandbox.exe ./cmd/pi-sandbox
+$bin = Join-Path $HOME ".local\bin"
+New-Item -ItemType Directory -Force $bin | Out-Null
+Copy-Item bin/pi-sandbox.exe $bin
+$config = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $HOME ".config" }
+$kit = Join-Path $config "pi-sandbox\kit"
+New-Item -ItemType Directory -Force $kit | Out-Null
+Copy-Item pi-sandbox-kit/pi-sandbox-kit.yaml (Join-Path $kit "kit.yaml")
+Copy-Item pi-sandbox-kit/sync-paths.txt, pi-sandbox-kit/pi-agent-dir.txt $kit
+```
+
+Add `$HOME\.local\bin` to your user `PATH`. The default kit location is `$HOME\.config\pi-sandbox\kit` on all hosts, unless `XDG_CONFIG_HOME` or `PI_SANDBOX_KIT` overrides it. On Windows, `HOME` here means your user profile directory.
 
 ## Quick start
 
@@ -84,7 +104,7 @@ First launch and sync install the host's exact Pi version in the sandbox, includ
 
 Configure two files beside `kit.yaml`:
 
-- `pi-agent-dir.txt` — host Pi directory (default: `PI_CODING_AGENT_DIR` or `~/.pi/agent`). Use an absolute path or `~/…`.
+- `pi-agent-dir.txt` — host Pi directory (default: `PI_CODING_AGENT_DIR` or `~/.pi/agent`). Use an absolute host path (including a drive or UNC path on Windows) or `~/…`.
 - [`sync-paths.txt`](pi-sandbox-kit/sync-paths.txt) — files to copy, including **saved Pi and MCP credentials** by default. Host sessions and project trust decisions stay on the host.
 
 Add or comment out paths relative to the Pi directory:
@@ -95,6 +115,8 @@ my-plugin/settings.json
 ```
 
 Use one path per line without a trailing slash. Prefix required paths with `!`. `{version}` expands to the host Pi version. The top-level `bin`, `install`, `npm`, and `git` directories are reserved for the sandbox.
+
+Sync manifest paths use `/` separators on every platform, including Windows. Host symlinks are preserved, not converted to guest paths; absolute links must make sense inside the Linux sandbox.
 
 Sync excludes `node_modules`, `.git`, `*.node`, `*.so`, `*.dylib`, `*.dll`, and `*.exe` from all synced resources, not just extensions. If an exclusion matches a path marked as required (`!`), sync fails.
 
@@ -145,6 +167,8 @@ After running `gh auth login` on the host, run this from the project root:
 PI_SANDBOX_SYNC_GH=1 pi-sandbox --sync-only
 ```
 
+In PowerShell, set `$env:PI_SANDBOX_SYNC_GH = "1"` before running `pi-sandbox --sync-only`. Use `$env:NAME = "value"` for the other environment variables below as well.
+
 This requires `gh` on both sides and an `sbx` version supporting `secret set --command --sandbox`. Sync replaces this sandbox’s GitHub secret with a [dynamic host credential](https://docs.docker.com/ai/sandboxes/workflows/authentication/), verifies GitHub API access, and configures Git HTTPS authentication. The host command reads the saved `github.com` login, ignoring `GH_TOKEN` and `GITHUB_TOKEN`. Docker’s proxy uses the real token on the host; the sandbox sees a placeholder. SSH keys and existing remotes are unchanged.
 
 Only enable this for trusted sandboxes: they can act as your GitHub account. The secret persists between launches and Docker caches the token. To remove the sandbox-specific secret, run `sbx secret rm github --sandbox "$(pi-sandbox --name)"` on the host from the project root.
@@ -162,7 +186,24 @@ The kit adds Node.js 24 and npm. Custom base images must be compatible with the 
 
 ## Tests
 
-Run `go test ./...` and `go vet ./...` from the repository root. The tests use a stand-in for `sbx` and run the embedded guest scripts in temporary directories. They require Git, Bash, `tar`, `flock`, and GNU coreutils, but no Docker sandbox or Pi installation.
+Run the portable tests and static checks from the repository root:
+
+```text
+go test ./...
+go vet ./...
+```
+
+These require **Go 1.22+ and Git** on Linux, macOS, or Windows. Command stand-ins are native Go executables. Symlink-specific tests skip when the host does not permit creating symlinks; enable Windows Developer Mode or use an account with the appropriate privilege to exercise them.
+
+The Linux guest-script integration tests are separate:
+
+```text
+go test -tags=integration ./...
+```
+
+Run this suite on Linux with Git, Bash, `tar`, `flock`, and GNU coreutils. Node.js and npm are needed for the local-extension dependency test, which otherwise skips. Network installers and `sbx` are simulated; no Docker sandbox or Pi installation is needed.
+
+GitHub Actions runs the portable tests and vet on Linux, macOS, and Windows with Go 1.22 and the current stable Go release. A separate Linux job runs the integration suite with Node.js 24.
 
 ## Releases
 
@@ -189,6 +230,12 @@ Review `kit.yaml`, `sync-paths.txt`, and `pi-agent-dir.txt` in `${XDG_CONFIG_HOM
 
 ```bash
 rm ~/.local/bin/pi-sandbox
+```
+
+In PowerShell:
+
+```powershell
+Remove-Item "$HOME\.local\bin\pi-sandbox.exe"
 ```
 
 ## License

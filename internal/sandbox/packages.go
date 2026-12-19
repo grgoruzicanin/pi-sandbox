@@ -119,7 +119,7 @@ func gitPin(agent, source string) (string, error) {
 		u.Path = strings.TrimSuffix(u.Path, "/")
 	}
 	path := u.Hostname() + strings.TrimSuffix(u.Path, ".git")
-	if !fs.ValidPath(path) || u.Path == "" {
+	if !fs.ValidPath(path) || !filepath.IsLocal(path) || strings.ContainsAny(path, "\\:\x00") || u.Path == "" {
 		return "", fmt.Errorf("invalid Git package path")
 	}
 	dir := filepath.Join(agent, "git", path)

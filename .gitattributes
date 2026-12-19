@@ -1,0 +1,2 @@
+# These files are embedded verbatim and executed by Linux Bash.
+internal/sandbox/guest/*.sh text eol=lf

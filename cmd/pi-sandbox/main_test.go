@@ -3,8 +3,11 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/grgoruzicanin/pi-sandbox/internal/testutil"
 )
 
 // Run in a child because the launcher replaces itself with sbx on success.
@@ -17,31 +20,37 @@ func TestLauncherProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-const fakeSBX = `#!/bin/sh
-set -eu
-case "$1" in
-  exec)
-    if [ "$2" = "$NAME" ] && [ "$#" = 7 ] && [ "$3" = bash ] && [ "$4" = -c ]; then
-      echo probe >> "$LOG"
-      if [ "$FAIL" = probe ]; then exit 42; fi
-      echo installed
-      exit 0
-    fi ;;
-  run)
-    printf '%s\0' "$@" >> "$LOG"
-    exit 0 ;;
-esac
-echo "$*" >> "$LOG"
-case "$1" in
-  ls)
-    if [ "$FAIL" = ls ]; then exit 42; fi
-    echo "$NAME" ;;
-  volume)
-    if [ "$2" = ls ]; then printf 'first\nsecond\n'; fi ;;
-  rm)
-    if [ "$FAIL" = rm ]; then exit 42; fi ;;
-  *) exit 99 ;;
-esac
+const fakeSBX = `package main
+import ("fmt"; "os"; "strings")
+func main() {
+  args := os.Args[1:]
+  log, err := os.OpenFile(os.Getenv("LOG"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+  if err != nil { panic(err) }
+  defer log.Close()
+  switch args[0] {
+  case "exec":
+    if len(args) == 7 && args[1] == os.Getenv("NAME") && args[2] == "bash" && args[3] == "-c" {
+      fmt.Fprintln(log, "probe")
+      if os.Getenv("FAIL") == "probe" { os.Exit(42) }
+      fmt.Println("installed")
+      return
+    }
+  case "run":
+    fmt.Fprint(log, strings.Join(args, "\x00")+"\x00")
+    return
+  }
+  fmt.Fprintln(log, strings.Join(args, " "))
+  switch args[0] {
+  case "ls":
+    if os.Getenv("FAIL") == "ls" { os.Exit(42) }
+    fmt.Println(os.Getenv("NAME"))
+  case "volume":
+    if args[1] == "ls" { fmt.Print("first\nsecond\n") }
+  case "rm":
+    if os.Getenv("FAIL") == "rm" { os.Exit(42) }
+  default: os.Exit(99)
+  }
+}
 `
 
 func TestLifecycle(t *testing.T) {
@@ -57,14 +66,19 @@ func TestLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("bin/sbx", fakeSBX)
+	testutil.Command(t, filepath.Join(root, "bin"), "sbx", fakeSBX)
 	write("kit/sync-paths.txt", "settings.json\n")
 	write("kit/kit.yaml", "")
-	env := []string{
-		"PATH=" + root + "/bin:" + os.Getenv("PATH"), "HOME=" + root + "/home",
-		"PI_SANDBOX_KIT=" + root + "/kit", "LOG=" + root + "/calls", "TEST_LAUNCHER=1",
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_CEILING_DIRECTORIES=" + root,
-	}
+	t.Setenv("PATH", filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(root, "home"))
+	t.Setenv("PI_SANDBOX_KIT", filepath.Join(root, "kit"))
+	t.Setenv("LOG", filepath.Join(root, "calls"))
+	t.Setenv("TEST_LAUNCHER", "1")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CEILING_DIRECTORIES", root)
+	env := os.Environ()
 	launcher := func(args ...string) *exec.Cmd {
 		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestLauncherProcess$", "--"}, args...)...)
 		cmd.Dir, cmd.Env = root+"/repo", env

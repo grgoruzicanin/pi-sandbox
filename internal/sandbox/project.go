@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -47,11 +48,18 @@ func resolve(path string) (string, error) {
 	}
 	// Cleaning ".." before resolving symlinks can select the wrong mount.
 	if !filepath.IsAbs(path) {
+		if filepath.VolumeName(path) != "" {
+			return "", fmt.Errorf("Expected an absolute or relative directory path: %s", path)
+		}
 		cwd, err := os.Getwd()
 		if err != nil {
 			return "", err
 		}
-		path = cwd + "/" + path
+		if runtime.GOOS == "windows" && strings.HasPrefix(filepath.FromSlash(path), `\`) {
+			path = filepath.VolumeName(cwd) + path
+		} else {
+			path = cwd + string(filepath.Separator) + path
+		}
 	}
 	return filepath.EvalSymlinks(path)
 }
@@ -68,10 +76,20 @@ func projectPath(path, resolvedHome string) (string, error) {
 	if !info.IsDir() {
 		return "", fmt.Errorf("Not a directory: %s", project)
 	}
-	if project == "/" || project == resolvedHome || strings.HasPrefix(resolvedHome, project+"/") {
+	if filepath.Dir(project) == project || within(project, resolvedHome) {
 		return "", errors.New("Refusing to mount your home directory or one of its ancestors.")
 	}
 	return project, nil
+}
+
+// within includes the directory itself, without confusing sibling prefixes.
+func within(directory, path string) bool {
+	directory, path = filepath.Clean(directory), filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		directory, path = strings.ToLower(directory), strings.ToLower(path)
+	}
+	rel, err := filepath.Rel(directory, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func sandboxName(project, slot string) string {
