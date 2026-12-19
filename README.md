@@ -11,6 +11,7 @@ From this repository, run:
 ```bash
 install -Dm755 pi-sandbox ~/.local/bin/pi-sandbox
 install -Dm644 pi-sandbox-kit/pi-sandbox-kit.yaml "${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit/kit.yaml"
+install -Dm644 pi-sandbox-kit/sync-paths.txt "${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit/sync-paths.txt"
 ```
 
 Ensure `~/.local/bin` is on your `PATH`. Then run `pi-sandbox` from your project root.
@@ -37,7 +38,22 @@ pi-sandbox [ACTION] [DIRECTORY] [-- PI_ARGUMENTS...]
 
 To pass arguments to Pi, specify the directory before `--`, for example `pi-sandbox . -- --help`.
 
-**First launch, `--sync`, and `--sync-only`** copy the host Pi installation, settings, and credentials, but not host sessions. Close host Pi before copying. Both sync commands exit with an error if Pi is running in the target sandbox or if the sandbox cannot check for it using `pgrep`.
+## Sync configuration
+
+On first launch and each sync, the launcher replaces the sandbox’s Pi setup using `sync-paths.txt` beside the selected kit’s `kit.yaml`. The [default list](pi-sandbox-kit/sync-paths.txt) includes Pi, settings, plugins, and **saved Pi and MCP credentials**. Host sessions and project trust decisions stay on the host.
+
+Edit the installed `sync-paths.txt` to add files or comment out entries:
+
+```text
+my-plugin/settings.json
+# mcp-auth.json
+```
+
+Use one path relative to `~/.pi/agent` per line, without a trailing slash. Directories copy in full. Missing paths are skipped unless prefixed with `!`. `{version}` expands to the active Pi version.
+
+Review `mcp.json` for inline secrets even if you exclude `mcp-auth.json`. Close Pi on the host and in the sandbox, then run `pi-sandbox --sync-only` to apply changes.
+
+## Network access
 
 The bundled kit allows outbound TCP connections to any host and port. This can expose services on your local network. Host and organization policies still apply. UDP requires [separate host configuration](https://docs.docker.com/ai-governance/local/network-rules/#allow-outbound-udp).
 

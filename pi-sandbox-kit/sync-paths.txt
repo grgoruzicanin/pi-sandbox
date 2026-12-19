@@ -1,0 +1,35 @@
+# Paths relative to ~/.pi/agent. A leading ! marks a required path.
+!bin/pi
+!install/current-version
+!install/releases/{version}
+install/managed-install.json
+bin/fd
+bin/rg
+
+# Configuration and credentials
+auth.json
+settings.json
+models.json
+models-store.json
+keybindings.json
+mcp.json
+mcp-auth.json
+
+# Instructions
+AGENTS.override.md
+AGENTS.md
+AGENTS.MD
+CLAUDE.md
+CLAUDE.MD
+SYSTEM.md
+APPEND_SYSTEM.md
+
+# Packages and resources
+npm/node_modules
+npm/package.json
+npm/package-lock.json
+git
+extensions
+skills
+prompts
+themes
