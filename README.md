@@ -59,6 +59,14 @@ Use one path relative to `~/.pi/agent` per line, without a trailing slash. Direc
 
 Review `mcp.json` for inline secrets even if you exclude `mcp-auth.json`. Close Pi on the host and in the sandbox, then run `pi-sandbox --sync-only` to apply changes.
 
+Sync uses `flock` inside the sandbox to reject overlapping Pi replacements. It keeps the previous installation until the new `pi --version` succeeds. If replacement or verification fails, sync restores the previous installation. If rollback itself fails, sync prints the recovery directory and leaves it intact. Optional GitHub setup runs separately after verification.
+
+**To restore Pi after an interrupted sync (e.g., a forced shutdown or `SIGKILL`):**
+
+1. Stop Pi and any active sync. Open the sandbox with `sbx exec -it "$(pi-sandbox --name)" bash`.
+2. Look for `~/.pi/.pi-seed.*/previous`. If there’s no backup, stop here.
+3. Rename `~/.pi/agent` if it exists, then move the backup to `~/.pi/agent`.
+
 ## Network access
 
 The bundled kit allows outbound TCP connections to any host and port. This can expose services on your local network. Host and organization policies still apply. UDP requires [separate host configuration](https://docs.docker.com/ai-governance/local/network-rules/#allow-outbound-udp).
