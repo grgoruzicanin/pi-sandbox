@@ -20,8 +20,11 @@ die() {
 }
 
 check_project() {
+  local home
+  home="$(realpath -e -- "$HOME")"
+
   [[ -d "$project" ]] || die "Not a directory: $project"
-  if [[ "$project" == / || "$project" == "$HOME" || "$HOME/" == "$project/"* ]]; then
+  if [[ "$project" == / || "$project" == "$home" || "$home/" == "$project/"* ]]; then
     die "Refusing to mount your home directory or one of its ancestors."
   fi
 }
