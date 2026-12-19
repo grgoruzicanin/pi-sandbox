@@ -26,23 +26,17 @@ func main() {
   if os.Getenv("FAIL_GH") == "1" { os.Exit(23) }
   fmt.Println("saved-login")
 }`)
-	shell, args := "sh", []string{"-c"}
 	path := bin + string(os.PathListSeparator) + os.Getenv("PATH")
 	if runtime.GOOS == "windows" {
-		shell, args = "cmd.exe", []string{"/d", "/s", "/c"}
 		// No Unix utilities or third-party shells on the credential PATH.
 		path = bin + string(os.PathListSeparator) + filepath.Join(os.Getenv("SystemRoot"), "System32")
-	}
-	shell, err := exec.LookPath(shell)
-	if err != nil {
-		t.Fatal(err)
 	}
 	t.Setenv("PATH", path)
 	t.Setenv("GH_TOKEN", "environment-token")
 	t.Setenv("GITHUB_TOKEN", "other-environment-token")
 	for _, fail := range []string{"0", "1"} {
 		t.Setenv("FAIL_GH", fail)
-		cmd := exec.Command(shell, append(args, githubCredentialCommand())...)
+		cmd := credentialTestCommand(githubCredentialCommand())
 		out, err := cmd.CombinedOutput()
 		if fail == "0" {
 			if err != nil || strings.TrimSpace(string(out)) != "saved-login" {
