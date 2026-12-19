@@ -11,6 +11,8 @@ func TestParse(t *testing.T) {
 		want options
 	}{
 		{nil, options{action: "run", directory: "."}},
+		{[]string{"--version"}, options{action: "version", directory: "."}},
+		{[]string{"--", "--version"}, options{action: "run", directory: ".", piArgs: []string{"--version"}}},
 		{[]string{"--", "--continue"}, options{action: "run", directory: ".", piArgs: []string{"--continue"}}},
 		{[]string{"--sync", "a b", "--", "--help", ""}, options{action: "sync", directory: "a b", piArgs: []string{"--help", ""}}},
 		{[]string{"--rm", "--volumes", "repo"}, options{action: "rm", directory: "repo", volumes: true}},
@@ -21,6 +23,7 @@ func TestParse(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
+		{"--version", "."}, {"--version", "--"}, {"--version", "--help"},
 		{"--help", "."}, {"--continue"}, {"a", "b"}, {"--shell", "--"},
 		{"--sync-only", "--", "x"}, {"--rm", ".", "--volumes"}, {"--volumes"},
 	} {

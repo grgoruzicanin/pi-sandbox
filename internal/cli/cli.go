@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"runtime/debug"
 	"strings"
 
 	"github.com/grgoruzicanin/pi-sandbox/internal/sandbox"
@@ -10,6 +11,7 @@ import (
 const usage = `Usage: pi-sandbox [--sync] [DIRECTORY] [-- PI_ARGUMENTS...]
        pi-sandbox {--name|--sync-only|--shell|--stop} [DIRECTORY]
        pi-sandbox --rm [--volumes] [DIRECTORY]
+       pi-sandbox --version
        pi-sandbox --help | -h
 DIRECTORY defaults to the current directory. Example: pi-sandbox -- --continue
 Default: create/reuse the directory sandbox and launch Pi.
@@ -23,6 +25,7 @@ Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT`
 const (
 	actionRun      = "run"
 	actionHelp     = "help"
+	actionVersion  = "version"
 	actionName     = "name"
 	actionSync     = "sync"
 	actionSyncOnly = "sync-only"
@@ -41,11 +44,14 @@ func parse(args []string) (options, error) {
 	o := options{action: actionRun, directory: "."}
 	if len(args) > 0 {
 		switch args[0] {
-		case "--" + actionHelp, "-h":
+		case "--" + actionHelp, "-h", "--" + actionVersion:
 			if len(args) != 1 {
 				return o, fmt.Errorf("Usage: pi-sandbox %s", args[0])
 			}
 			o.action = actionHelp
+			if args[0] == "--"+actionVersion {
+				o.action = actionVersion
+			}
 			return o, nil
 		case "--" + actionName, "--" + actionSync, "--" + actionSyncOnly,
 			"--" + actionShell, "--" + actionStop, "--" + actionRemove:
@@ -82,8 +88,16 @@ func Run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if o.action == actionHelp {
+	switch o.action {
+	case actionHelp:
 		fmt.Println(usage)
+		return nil
+	case actionVersion:
+		version := "dev"
+		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+			version = info.Main.Version
+		}
+		fmt.Println("pi-sandbox", version)
 		return nil
 	}
 	s, err := sandbox.New(o.directory)

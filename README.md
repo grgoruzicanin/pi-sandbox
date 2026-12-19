@@ -13,7 +13,7 @@ Run Pi in a reusable Docker sandbox for each project directory on Linux.
 
 Build the launcher with **Go 1.22 or later**. The binary embeds the guest scripts. Go is not required at runtime.
 
-- `--help` and `--name` need only the binary. All other actions require [Docker Sandboxes (`sbx`)](https://docs.docker.com/sandboxes-cli/install/) with retained local kit volumes.
+- `--help`, `--version`, and `--name` need only the binary. All other actions require [Docker Sandboxes (`sbx`)](https://docs.docker.com/sandboxes-cli/install/) with retained local kit volumes.
 - Launching Pi, opening a shell, or syncing also requires Git and a managed Pi installation under `~/.pi/agent`. Use the [official Pi installer](https://docs.pi.dev/latest/quickstart) rather than a global npm install.
 - Syncs, including the first launch, require host `tar` and enough temporary space for the uncompressed archive. The sandbox runs the copied host installation, so the Pi executable and native plugins must be compatible with the Linux guest.
 
@@ -76,6 +76,7 @@ pi-sandbox --rm [--volumes] [DIRECTORY]
 | `pi-sandbox --rm` | Remove the sandbox and keep its volumes, including Pi sessions. |
 | `pi-sandbox --rm --volumes` | Remove the sandbox and permanently delete all its volumes, including Pi sessions. |
 | `pi-sandbox -h`, `pi-sandbox --help` | Show help. |
+| `pi-sandbox --version` | Print the launcher version. Use `pi-sandbox -- --version` for Pi itself. |
 
 Only the default launch and `--sync` accept Pi arguments. Put `--` before them, with or without a directory: `pi-sandbox -- --continue` or `pi-sandbox --sync ./project -- --help`. For a directory whose name starts with `-`, use `./-name`.
 
@@ -155,6 +156,10 @@ Custom images must provide the `agent` account, Bash, GNU coreutils (including `
 ## Tests
 
 Run `go test ./...` and `go vet ./...` from the repository root. The tests use a stand-in for `sbx` and run the embedded guest scripts in temporary directories. They require Git, Bash, `tar`, `flock`, and GNU coreutils, but no Docker sandbox or Pi installation.
+
+## Releases
+
+Build releases with Go 1.24 or later from a clean checkout of a semantic version tag (e.g. `v0.1.0`). Go embeds the version automatically.
 
 ## Uninstallation
 
