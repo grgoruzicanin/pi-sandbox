@@ -226,6 +226,114 @@ case "$1" in
 esac
 `
 
+func TestGuestNPMPinVerification(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("requires node")
+	}
+	root := t.TempDir()
+	t.Setenv("REAL_NODE", node)
+	t.Setenv("PATH", root+"/bin:"+os.Getenv("PATH"))
+	write(t, root+"/bin/pgrep", "#!/bin/sh\nexit 1\n")
+	write(t, root+"/bin/curl", "#!/bin/sh\nexit 0\n")
+	write(t, root+"/bin/node", `#!/bin/sh
+echo node >> "$NODE_CALLS"
+exec "$REAL_NODE" "$@"
+`)
+	write(t, root+"/bin/npm", `#!/bin/bash
+set -eu
+[[ $1 == ci ]]
+mkdir -p node_modules/.bin
+cat >node_modules/.bin/pi <<'EOF'
+#!/bin/bash
+set -eu
+case "$1" in
+  --version) echo 1.0.0 ;;
+  install)
+    [[ $2 == npm:* ]] || exit 0
+    [[ $2 != "${MISSING_PACKAGE:-}" ]] || exit 0
+    spec=${2#npm:}
+    dir="$PI_CODING_AGENT_DIR/npm/node_modules/${spec%@*}"
+    mkdir -p "$dir"
+    if [[ $2 == "${BAD_PACKAGE:-}" ]]; then
+      printf '%s' "$BAD_METADATA" > "$dir/package.json"
+    else
+      printf '{"version":"%s"}' "${spec##*@}" > "$dir/package.json"
+    fi ;;
+  *) exit 99 ;;
+esac
+EOF
+chmod +x node_modules/.bin/pi
+`)
+	var archive bytes.Buffer
+	if err := tar.NewWriter(&archive).Close(); err != nil {
+		t.Fatal(err)
+	}
+	const first = "npm:@scope/pkg@1.2.3"
+	const second = "npm:plain@2.0.0"
+	for _, tc := range []struct {
+		name, bad, metadata, missing, message string
+		sources                               []string
+	}{
+		{name: "mixed packages", sources: []string{first, "git:github.com/user/plugin@abc", second}},
+		{name: "no npm packages", sources: []string{"git:github.com/user/plugin@abc"}},
+		{name: "no packages"},
+		{name: "first mismatch", sources: []string{first, second}, bad: first,
+			metadata: `{"version":"9.0.0"}`, message: "Expected " + first + ", got 9.0.0."},
+		{name: "stop at first mismatch", sources: []string{first, second}, bad: first, missing: second,
+			metadata: `{"version":"9.0.0"}`, message: "Expected " + first + ", got 9.0.0."},
+		{name: "second mismatch", sources: []string{first, second}, bad: second,
+			metadata: `{"version":"9.0.0"}`, message: "Expected " + second + ", got 9.0.0."},
+		{name: "missing metadata", sources: []string{first}, missing: first, message: "Cannot find module"},
+		{name: "malformed metadata", sources: []string{first}, bad: first, metadata: "{", message: "package.json"},
+		{name: "missing version", sources: []string{first}, bad: first,
+			metadata: `{}`, message: "Expected " + first + ", got undefined."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guest := t.TempDir()
+			calls := guest + "/node-calls"
+			t.Setenv("NODE_CALLS", calls)
+			t.Setenv("BAD_PACKAGE", tc.bad)
+			t.Setenv("BAD_METADATA", tc.metadata)
+			t.Setenv("MISSING_PACKAGE", tc.missing)
+			write(t, guest+"/agent/previous", "keep")
+			args := append([]string{"-c", syncScript, "bash", guest, "1.0.0"}, tc.sources...)
+			cmd := exec.Command("bash", args...)
+			cmd.Stdin = bytes.NewReader(archive.Bytes())
+			output, err := cmd.CombinedOutput()
+			if tc.message == "" {
+				if err != nil {
+					t.Fatalf("sync failed: %v\n%s", err, output)
+				}
+				if _, err := os.Stat(guest + "/agent/previous"); !os.IsNotExist(err) {
+					t.Fatalf("previous installation not replaced: %v", err)
+				}
+			} else {
+				if err == nil || !strings.Contains(string(output), tc.message) {
+					t.Fatalf("expected failure containing %q, got %v\n%s", tc.message, err, output)
+				}
+				if data, err := os.ReadFile(guest + "/agent/previous"); err != nil || string(data) != "keep" {
+					t.Fatalf("previous installation lost: %q, %v", data, err)
+				}
+			}
+			wantCalls := 0
+			for _, source := range tc.sources {
+				if strings.HasPrefix(source, "npm:") {
+					wantCalls = 1
+					break
+				}
+			}
+			data, err := os.ReadFile(calls)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(data), "node\n"); got != wantCalls {
+				t.Fatalf("Node startups: got %d, want %d", got, wantCalls)
+			}
+		})
+	}
+}
+
 func TestPrepare(t *testing.T) {
 	root := t.TempDir()
 	s := Sandbox{name: "test", project: root, home: root + "/home", kit: root + "/kit"}
@@ -240,10 +348,11 @@ func TestPrepare(t *testing.T) {
 	write(t, root+"/bin/curl", "#!/bin/sh\nexit 0\n")
 	write(t, root+"/bin/node", `#!/bin/bash
 set -eu
-if [[ ${3:-} != ./npm/node_modules/@scope/pkg/package.json ]]; then
+if [[ ${1:-} != -e ]]; then
   exec "$REAL_NODE" "$@"
 fi
-cut -d@ -f3 pins
+# Package verification is exercised with real Node in TestGuestNPMPinVerification.
+[[ ${3:-} == npm:@scope/pkg@* ]]
 `)
 	write(t, root+"/bin/npm", `#!/bin/bash
 set -eu

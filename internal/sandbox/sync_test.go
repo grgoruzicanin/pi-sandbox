@@ -3,6 +3,7 @@ package sandbox
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -31,11 +32,15 @@ func TestArchive(t *testing.T) {
 	for _, path := range []string{
 		"node_modules/pkg/file", ".git/config", "nested/addon.node",
 		"library.so", "library.dylib", "program.dll", "program.exe", "excluded.so/child",
+		"nested/deep/node_modules/pkg/file", "nested/deep/.git/config", "nested/deep/excluded.dll/child",
 	} {
 		write(t, filepath.Join(root, "config", filepath.FromSlash(path)), "excluded")
 	}
 	t.Setenv("PATH", t.TempDir())
-	for _, paths := range [][]string{nil, {"config", "config/excluded.so/child"}} {
+	for _, paths := range [][]string{
+		nil,
+		{"config", "config/excluded.so/child", "config/nested/deep/node_modules/pkg/file"},
+	} {
 		plan := syncPlan{paths: paths}
 		var data bytes.Buffer
 		if err := plan.writeArchive(&data, root); err != nil {
@@ -76,6 +81,71 @@ func TestArchive(t *testing.T) {
 		if runtime.GOOS != "windows" && members["config/run"].Mode&0100 == 0 {
 			t.Fatal("executable mode lost")
 		}
+	}
+}
+
+type archiveCountingWriter struct {
+	bytes.Buffer
+	writes int
+	err    error
+}
+
+func (w *archiveCountingWriter) Write(data []byte) (int, error) {
+	w.writes++
+	if w.err != nil {
+		return 0, w.err
+	}
+	return w.Buffer.Write(data)
+}
+
+func TestArchiveBuffering(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "config", "file"), "data")
+	plan := syncPlan{paths: []string{"config"}}
+	var output archiveCountingWriter
+	if err := plan.writeArchive(&output, root); err != nil {
+		t.Fatal(err)
+	}
+	if output.writes != 1 {
+		t.Fatalf("small archive used %d writes, want 1", output.writes)
+	}
+	reader := tar.NewReader(&output.Buffer)
+	for {
+		_, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	failure := errors.New("archive write failed")
+	for _, paths := range [][]string{nil, {"config"}} {
+		output := archiveCountingWriter{err: failure}
+		if err := (&syncPlan{paths: paths}).writeArchive(&output, root); !errors.Is(err, failure) {
+			t.Fatalf("lost buffered write error: %v", err)
+		}
+	}
+
+	// Exercise both buffer rollover and errors raised before the final flush.
+	content := strings.Repeat("data", 32*1024)
+	write(t, filepath.Join(root, "large"), content)
+	plan.paths = []string{"large"}
+	output = archiveCountingWriter{}
+	if err := plan.writeArchive(&output, root); err != nil {
+		t.Fatal(err)
+	}
+	reader = tar.NewReader(&output.Buffer)
+	if _, err := reader.Next(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := io.ReadAll(reader); err != nil || string(data) != content {
+		t.Fatalf("large file contents: got %d bytes, %v", len(data), err)
+	}
+	output = archiveCountingWriter{err: failure}
+	if err := plan.writeArchive(&output, root); !errors.Is(err, failure) {
+		t.Fatalf("lost mid-archive write error: %v", err)
 	}
 }
 

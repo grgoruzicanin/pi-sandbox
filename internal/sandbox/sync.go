@@ -188,20 +188,28 @@ func (p *syncPlan) verifyArchive(r io.Reader) error {
 
 func excludedSyncPath(path string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if part == "node_modules" || part == ".git" {
+		if excludedSyncComponent(part) {
 			return true
 		}
-		for _, suffix := range []string{".node", ".so", ".dylib", ".dll", ".exe"} {
-			if strings.HasSuffix(part, suffix) {
-				return true
-			}
+	}
+	return false
+}
+
+func excludedSyncComponent(name string) bool {
+	if name == "node_modules" || name == ".git" {
+		return true
+	}
+	for _, suffix := range []string{".node", ".so", ".dylib", ".dll", ".exe"} {
+		if strings.HasSuffix(name, suffix) {
+			return true
 		}
 	}
 	return false
 }
 
 func (p *syncPlan) writeArchive(w io.Writer, agent string) error {
-	tw := tar.NewWriter(w)
+	buffer := bufio.NewWriterSize(w, 64*1024)
+	tw := tar.NewWriter(buffer)
 	for _, path := range p.paths {
 		if excludedSyncPath(path) {
 			continue
@@ -210,15 +218,17 @@ func (p *syncPlan) writeArchive(w io.Writer, agent string) error {
 			if err != nil {
 				return err
 			}
-			name, err := filepath.Rel(agent, full)
-			if err != nil {
-				return err
-			}
-			if excludedSyncPath(name) {
+			// The root's ancestors were checked above, and excluded
+			// directories are pruned before their children are visited.
+			if excludedSyncComponent(entry.Name()) {
 				if entry.IsDir() {
 					return filepath.SkipDir
 				}
 				return nil
+			}
+			name, err := filepath.Rel(agent, full)
+			if err != nil {
+				return err
 			}
 			info, err := entry.Info()
 			if err != nil {
@@ -259,7 +269,7 @@ func (p *syncPlan) writeArchive(w io.Writer, agent string) error {
 			return fmt.Errorf("archive Pi: %w", err)
 		}
 	}
-	if err := tw.Close(); err != nil {
+	if err := errors.Join(tw.Close(), buffer.Flush()); err != nil {
 		return fmt.Errorf("archive Pi: %w", err)
 	}
 	return nil

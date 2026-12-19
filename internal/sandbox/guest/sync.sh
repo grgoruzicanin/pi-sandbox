@@ -84,16 +84,23 @@ EOF
   for source in "$@"; do
     bin/pi install "$source"
   done
+  npm_sources=()
   for source in "$@"; do
-    if [[ $source == npm:* ]]; then
-      spec=${source#npm:}
-      installed=$(node -p 'require(process.argv[1]).version' "./npm/node_modules/${spec%@*}/package.json")
-      if [[ $installed != "${spec##*@}" ]]; then
-        echo "Expected $source, got $installed." >&2
-        exit 1
-      fi
-    fi
+    [[ $source != npm:* ]] || npm_sources+=("$source")
   done
+  if (( ${#npm_sources[@]} )); then
+    node -e '
+      for (const source of process.argv.slice(1)) {
+        const spec = source.slice(4);
+        const separator = spec.lastIndexOf("@");
+        const installed = require("./npm/node_modules/" + spec.slice(0, separator) + "/package.json").version;
+        if (String(installed) !== spec.slice(separator + 1)) {
+          console.error(`Expected ${source}, got ${installed}.`);
+          process.exit(1);
+        }
+      }
+    ' "${npm_sources[@]}"
+  fi
   # Discard temporary declarations made by pi install, not the host filters.
   rm -f settings.json
 ) </dev/null 9<&-
