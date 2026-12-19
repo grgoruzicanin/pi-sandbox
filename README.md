@@ -13,7 +13,7 @@ Run Pi in a reusable Docker sandbox for each project directory.
 
 `--help` needs only Bash. `--name` also needs GNU coreutils (`realpath` and `sha256sum`). All other actions additionally require Docker Sandboxes (`sbx`) with retained local kit volumes.
 
-Launching Pi, opening a shell, or syncing also requires Git and a managed Pi installation under `~/.pi/agent`. Syncs, including the first launch, require `tar`.
+Launching Pi, opening a shell, or syncing also requires Git and a managed Pi installation under `~/.pi/agent`. Syncs, including the first launch, require `tar`, `mktemp`, and enough host temporary space for the uncompressed archive.
 
 Tested with Docker Sandboxes (`sbx`) v0.56.0. Check your installed version with `sbx version`.
 
@@ -79,7 +79,7 @@ Use one path relative to `~/.pi/agent` per line, without a trailing slash. Direc
 
 Review `mcp.json` for inline secrets even if you exclude `mcp-auth.json`. Close Pi on the host and in the sandbox, then run `pi-sandbox --sync-only` to apply changes.
 
-Sync uses `flock` inside the sandbox to reject overlapping Pi replacements. It keeps the previous installation until the new `pi --version` succeeds. If replacement or verification fails, sync restores the previous installation. If rollback itself fails, sync prints the recovery directory and leaves it intact. Optional GitHub setup runs separately after verification.
+The launcher unlinks the temporary file before writing credentials and sends the archive only after host `tar` succeeds. Sync uses `flock` inside the sandbox to reject overlapping Pi replacements. It keeps the previous installation until the new `pi --version` succeeds. If replacement or verification fails, sync restores the previous installation. If rollback itself fails, sync prints the recovery directory and leaves it intact. Optional GitHub setup runs separately after verification.
 
 **To restore Pi after an interrupted sync (e.g., a forced shutdown or `SIGKILL`):**
 

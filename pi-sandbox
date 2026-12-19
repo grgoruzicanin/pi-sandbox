@@ -79,6 +79,7 @@ pi_installation_status() {
 
 check_sync_requirements() {
   require_command tar
+  require_command mktemp
   if [[ "${PI_SANDBOX_SYNC_GH:-0}" == 1 ]]; then
     require_command gh
   fi
@@ -132,7 +133,7 @@ archive_pi() {
   tar -C "$HOME/.pi" -cf - -- "${paths[@]}"
 }
 
-sync_pi() {
+sync_pi() (
   # Run inside the target sandbox. Only pgrep status 1 means no match.
   local check_idle='
     if pgrep -x pi >/dev/null; then
@@ -145,10 +146,16 @@ sync_pi() {
   '
   sbx exec "$name" bash -c "$check_idle"
 
-  # Stream credentials over stdin, not in command arguments. Close host Pi
-  # during sync to avoid racing auth or package writes.
-  archive_pi |
-    sbx exec -i "$name" bash -c '
+  # tar can emit a complete archive and still fail. Wait for success before
+  # sending it. Unlink before writing credentials; fd 7 stays at offset zero.
+  local archive
+  archive="$(mktemp)"
+  exec 7<"$archive" 8>"$archive"
+  rm -- "$archive"
+  archive_pi >&8
+  exec 8>&-
+
+  sbx exec -i "$name" bash -c '
       set -eu
       pi_home=/home/agent/.pi
       agent_dir="$pi_home/agent"
@@ -200,12 +207,13 @@ sync_pi() {
       mv -T -- "$stage/agent" "$agent_dir"
       "$agent_dir/bin/pi" --version </dev/null 9<&-
       replacing=0
-    '
+    ' <&7 7<&-
+  exec 7<&-
 
   if [[ "${PI_SANDBOX_SYNC_GH:-0}" == 1 ]]; then
     sync_gh
   fi
-}
+)
 
 action=run
 remove_volumes=0
