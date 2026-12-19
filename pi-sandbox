@@ -3,8 +3,11 @@ set -Eeuo pipefail
 
 usage() {
   printf '%s\n' \
-    'Usage: pi-sandbox [ACTION] [DIRECTORY] [-- PI_ARGUMENTS...]' \
-    'Actions: --name, --sync, --sync-only, --shell, --stop, --rm' \
+    'Usage: pi-sandbox [--sync] [DIRECTORY] [-- PI_ARGUMENTS...]' \
+    '       pi-sandbox {--name|--sync-only|--shell|--stop} [DIRECTORY]' \
+    '       pi-sandbox --rm [--volumes] [DIRECTORY]' \
+    '       pi-sandbox --help | -h' \
+    'DIRECTORY defaults to the current directory. Example: pi-sandbox -- --continue' \
     'Default: create/reuse the directory sandbox and launch Pi.' \
     '--sync replaces its Pi setup with a fresh host copy, then launches Pi.' \
     '--sync-only does the same without launching Pi.' \
@@ -147,7 +150,9 @@ sync_pi() {
 action=run
 remove_volumes=0
 case "${1:-}" in
-  --help|-h) usage; exit 0 ;;
+  --help|-h)
+    (($# == 1)) || die "Usage: pi-sandbox $1"
+    usage; exit 0 ;;
   --name|--sync|--sync-only|--shell|--stop|--rm) action="${1#--}"; shift ;;
 esac
 
@@ -155,12 +160,26 @@ if [[ "$action" == rm && "${1:-}" == --volumes ]]; then
   remove_volumes=1
   shift
 fi
-project="$(realpath -e -- "${1:-.}")"
-if (($#)); then shift; fi
-if [[ "$action" == rm && $# != 0 ]]; then
-  die 'Usage: pi-sandbox --rm [--volumes] [DIRECTORY]'
+directory=.
+if (($#)) && [[ "$1" != -* ]]; then
+  directory="$1"
+  shift
 fi
-if [[ "${1:-}" == -- ]]; then shift; fi
+
+if (($#)); then
+  hint='Run pi-sandbox --help for usage.'
+  if [[ "$action" == run || "$action" == sync ]]; then
+    hint='Put -- before Pi arguments, e.g. pi-sandbox -- --continue.'
+  elif [[ "$1" == -- ]]; then
+    die "--$action does not accept Pi arguments." "$hint"
+  fi
+  case "$1" in
+    --) shift ;;
+    -*) die "Unknown option: $1" "$hint" ;;
+    *) die "Unexpected argument: $1" "$hint" ;;
+  esac
+fi
+project="$(realpath -e -- "$directory")"
 check_project
 
 slot="${PI_SANDBOX_SLOT:-main}"

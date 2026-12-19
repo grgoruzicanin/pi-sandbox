@@ -19,7 +19,9 @@ Ensure `~/.local/bin` is on your `PATH`. Then run `pi-sandbox` from your project
 ## Commands
 
 ```text
-pi-sandbox [ACTION] [DIRECTORY] [-- PI_ARGUMENTS...]
+pi-sandbox [--sync] [DIRECTORY] [-- PI_ARGUMENTS...]
+pi-sandbox {--name|--sync-only|--shell|--stop} [DIRECTORY]
+pi-sandbox --rm [--volumes] [DIRECTORY]
 ```
 
 `DIRECTORY` defaults to the current directory. For Git projects, use a repository root that contains its Git metadata. The launcher rejects your home directory and its ancestors.
@@ -36,7 +38,7 @@ pi-sandbox [ACTION] [DIRECTORY] [-- PI_ARGUMENTS...]
 | `pi-sandbox --rm --volumes` | Remove the sandbox and permanently delete all its volumes, including Pi sessions. |
 | `pi-sandbox -h`, `pi-sandbox --help` | Show help. |
 
-To pass arguments to Pi, specify the directory before `--`, for example `pi-sandbox . -- --help`.
+Only the default launch and `--sync` accept Pi arguments. Put `--` before them, with or without a directory: `pi-sandbox -- --continue` or `pi-sandbox --sync ./project -- --help`. For a directory whose name starts with `-`, use `./-name`.
 
 ## Sync configuration
 
@@ -67,7 +69,7 @@ pi-sandbox --rm
 pi-sandbox
 ```
 
-On the same machine, launching from the same project path with the same `PI_SANDBOX_SLOT` automatically reattaches the volume. Use `/resume` in Pi to choose a conversation, or `pi-sandbox . -- --continue` to continue the latest one. A custom `--session-dir` outside the volume is not preserved.
+On the same machine, launching from the same project path with the same `PI_SANDBOX_SLOT` automatically reattaches the volume. Use `/resume` in Pi to choose a conversation, or `pi-sandbox -- --continue` to continue the latest one. A custom `--session-dir` outside the volume is not preserved.
 
 ## Git identity
 
