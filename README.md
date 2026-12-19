@@ -1,6 +1,13 @@
 # pi-sandbox
 
-Run Pi in a reusable Docker sandbox for each project directory. Edits to the mounted project affect your host files.
+Run Pi in a reusable Docker sandbox for each project directory.
+
+> [!WARNING]
+> The sandbox mounts your project directory read-write, so edits affect your host files.
+> By default, the sandbox receives copies of your saved Pi and MCP credentials,
+> and the bundled kit allows outbound TCP connections to any host and port.
+> Only use this setup with projects and extensions you trust. Before launching,
+> review [Sync configuration](#sync-configuration) and [Network access](#network-access).
 
 ## Install
 
