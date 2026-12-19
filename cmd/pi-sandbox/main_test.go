@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -58,7 +59,6 @@ func TestLifecycle(t *testing.T) {
 		}
 	}
 	write("bin/sbx", fakeSBX)
-	write("home/.pi/agent/bin/pi", "")
 	write("home/.pi/agent/install/current-version", "1.0\n")
 	write("kit/sync-paths.txt", "!bin/pi\n")
 	write("kit/kit.yaml", "")
@@ -78,6 +78,19 @@ func TestLifecycle(t *testing.T) {
 	}
 	name := strings.TrimSpace(string(out))
 	env = append(env, "NAME="+name)
+
+	t.Run("reject executable FIFO as Pi", func(t *testing.T) {
+		pi := root + "/home/.pi/agent/bin/pi"
+		if err := syscall.Mkfifo(pi, 0700); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(pi)
+		out, err := launcher().CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "expects the managed Pi install") {
+			t.Errorf("expected managed Pi rejection, got %v: %s", err, out)
+		}
+	})
+	write("home/.pi/agent/bin/pi", "")
 
 	t.Run("Git boundaries", func(t *testing.T) {
 		git := func(args ...string) {

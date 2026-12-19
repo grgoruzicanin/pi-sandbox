@@ -109,6 +109,15 @@ func readableFile(path string) error {
 	return f.Close()
 }
 
+func executableFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	_, err = exec.LookPath(path)
+	return err == nil
+}
+
 func (s *Sandbox) checkLaunch() error {
 	if err := require("sbx"); err != nil {
 		return err
@@ -120,8 +129,8 @@ func (s *Sandbox) checkLaunch() error {
 		return err
 	}
 	agent := filepath.Join(s.home, ".pi", "agent")
-	_, err := exec.LookPath(filepath.Join(agent, "bin", "pi"))
-	if err != nil || readableFile(filepath.Join(agent, "install", "current-version")) != nil {
+	if !executableFile(filepath.Join(agent, "bin", "pi")) ||
+		readableFile(filepath.Join(agent, "install", "current-version")) != nil {
 		return errors.New("This launcher expects the managed Pi install under ~/.pi/agent.")
 	}
 	// Non-repositories are allowed. Never widen a mount to reach Git metadata.
