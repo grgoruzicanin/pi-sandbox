@@ -17,6 +17,8 @@ Build the launcher with **Go 1.22 or later**. The binary embeds the guest script
 - Launching Pi, opening a shell, or syncing also requires Git and a managed Pi installation under `~/.pi/agent`. Use the [official Pi installer](https://docs.pi.dev/latest/quickstart) rather than a global npm install.
 - Syncs, including the first launch, require host `tar` and enough temporary space for the uncompressed archive. The sandbox runs the copied host installation, so the Pi executable and native plugins must be compatible with the Linux guest.
 
+Tested with Docker Sandboxes (`sbx`) v0.56.0. Check your installed version with `sbx version`.
+
 Clone the repository, then build and install the launcher:
 
 ```bash
@@ -26,7 +28,12 @@ go build -o bin/pi-sandbox ./cmd/pi-sandbox
 install -Dm755 bin/pi-sandbox ~/.local/bin/pi-sandbox
 ```
 
-Install the default kit from the same directory. These commands overwrite `kit.yaml` and `sync-paths.txt`. The default sync list **includes saved Pi and MCP credentials**.
+Install the default kit from the same directory.
+
+> [!WARNING]
+> **Upgrading?** These commands overwrite the installed `kit.yaml` and `sync-paths.txt`.
+> Back up your changes first, then reapply them before launching or syncing.
+> The default `sync-paths.txt` **re-enables copying saved Pi and MCP credentials** if you previously excluded them.
 
 ```bash
 install -Dm644 pi-sandbox-kit/pi-sandbox-kit.yaml "${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit/kit.yaml"
