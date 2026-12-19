@@ -73,7 +73,7 @@ sync_pi() {
       exit 1
     fi
   '
-  sbx exec --user root "$name" bash -c "$check_idle"
+  sbx exec "$name" bash -c "$check_idle"
 
   # Stream credentials over stdin, not in command arguments. Close host Pi
   # during sync to avoid racing auth or package writes.
@@ -83,14 +83,14 @@ sync_pi() {
     --exclude='agent/mcp.log' \
     --exclude='agent/mcp.log.1' \
     -cf - agent |
-    sbx exec -i --user root "$name" bash -c '
+    sbx exec -i "$name" bash -c '
       set -eu
       pi_home=/home/agent/.pi
       agent_dir="$pi_home/agent"
       stage="$(mktemp -d /home/agent/.pi-seed.XXXXXX)"
       trap '\''rm -rf -- "$stage"'\'' EXIT
 
-      tar -xf - -C "$stage"
+      tar --no-same-owner -xf - -C "$stage"
       test -x "$stage/agent/bin/pi"
 
       # Pi may have started while the host copy was streaming.
@@ -99,7 +99,6 @@ sync_pi() {
       mkdir -p "$pi_home"
       rm -rf "$agent_dir"
       mv "$stage/agent" "$agent_dir"
-      chown -R agent:agent "$pi_home"
     '
 
   if [[ "${PI_SANDBOX_SYNC_GH:-0}" == 1 ]]; then
