@@ -1,11 +1,14 @@
 package sandbox
 
 import (
+	"archive/tar"
 	"bufio"
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +17,74 @@ import (
 	"syscall"
 )
 
-var validVersion = regexp.MustCompile(`^[a-zA-Z0-9._+-]+$`)
+var validVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?(\+[a-zA-Z0-9.-]+)?$`)
+
+func (s *Sandbox) agentDir() (string, error) {
+	file := filepath.Join(s.kit, "pi-agent-dir.txt")
+	data, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	var dir string
+	for _, line := range strings.Split(string(data), "\n") {
+		value := strings.TrimSpace(line)
+		if value == "" || strings.HasPrefix(value, "#") {
+			continue
+		}
+		if dir != "" {
+			return "", fmt.Errorf("%s: expected only one Pi agent directory", file)
+		}
+		dir = value
+	}
+	if dir == "" {
+		dir = env("PI_CODING_AGENT_DIR", "~/.pi/agent")
+	}
+	if strings.HasPrefix(dir, "~/") {
+		dir = s.home + dir[1:]
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("Expected an absolute Pi agent directory or ~/ path: %s", dir)
+	}
+	resolved, err := resolve(dir)
+	// A global Pi may not have created its agent directory yet. Never let
+	// filepath.Join collapse an unresolved ".." into a different sync root.
+	if os.IsNotExist(err) && !strings.Contains(dir+"/", "/../") {
+		return filepath.Clean(dir), nil
+	}
+	return resolved, err
+}
+
+func hostVersion(agent string) (string, error) {
+	install := filepath.Join(agent, "install")
+	file := filepath.Join(install, "current-version")
+	for _, path := range []string{install, file} {
+		if err := rejectLink(path); err != nil {
+			return "", err
+		}
+	}
+	err := readableFile(file)
+	var data []byte
+	if os.IsNotExist(err) {
+		// Global npm installations have no managed version file.
+		cmd := exec.Command("pi", "--version")
+		cmd.Dir = agent
+		if _, statErr := os.Stat(agent); os.IsNotExist(statErr) {
+			// Stay outside the project even on a first launch.
+			cmd.Dir = "/"
+		}
+		data, err = cmd.Output()
+	} else if err == nil {
+		data, err = os.ReadFile(file)
+	}
+	if err != nil {
+		return "", fmt.Errorf("determine host Pi version: %w", err)
+	}
+	version := strings.TrimSpace(string(data))
+	if !validVersion.MatchString(version) {
+		return "", errors.New("Invalid host Pi version.")
+	}
+	return version, nil
+}
 
 func missingPath(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
@@ -34,26 +104,18 @@ func rejectLink(path string) error {
 	return nil
 }
 
-func syncPaths(agent, manifest string) ([]string, error) {
-	install := filepath.Join(agent, "install")
-	if err := rejectLink(install); err != nil {
-		return nil, err
-	}
-	data, err := os.ReadFile(filepath.Join(install, "current-version"))
-	if err != nil {
-		return nil, err
-	}
-	version, _, ok := strings.Cut(string(data), "\n")
-	if !ok || version == "." || version == ".." || !validVersion.MatchString(version) {
-		return nil, errors.New("Invalid managed Pi version.")
-	}
+type syncPlan struct {
+	paths    []string
+	required []string
+}
 
+func syncPaths(agent, manifest, version string) (*syncPlan, error) {
 	f, err := os.Open(manifest)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	var paths []string
+	plan := &syncPlan{}
 	lines := bufio.NewScanner(f)
 	for lines.Scan() {
 		entry := lines.Text()
@@ -65,9 +127,13 @@ func syncPaths(agent, manifest string) ([]string, error) {
 		if path == "." || !fs.ValidPath(path) || strings.ContainsRune(path, 0) {
 			return nil, fmt.Errorf("Invalid kit sync path: %s", entry)
 		}
+		parts := strings.Split(path, "/")
+		switch parts[0] {
+		case "bin", "install", "npm", "git":
+			return nil, fmt.Errorf("Sync path conflicts with the sandbox Pi installation: %s", path)
+		}
 		// tar preserves leaf links but follows intermediate ones.
 		parent := agent
-		parts := strings.Split(path, "/")
 		for _, part := range parts[:len(parts)-1] {
 			parent = filepath.Join(parent, part)
 			if err := rejectLink(parent); err != nil {
@@ -83,15 +149,43 @@ func syncPaths(agent, manifest string) ([]string, error) {
 		} else if err != nil {
 			return nil, err
 		}
-		paths = append(paths, "agent/"+path)
+		plan.paths = append(plan.paths, path)
+		if required {
+			plan.required = append(plan.required, path)
+		}
 	}
 	if err := lines.Err(); err != nil {
 		return nil, err
 	}
-	if len(paths) == 0 {
-		return nil, fmt.Errorf("No matching paths in %s", manifest)
+	return plan, nil
+}
+
+// tar can successfully omit an explicit operand that matches an exclusion.
+// Check the actual members rather than emulating the host tar's matching rules.
+func (p *syncPlan) verifyArchive(r io.Reader) error {
+	missing := make(map[string]bool, len(p.required))
+	for _, path := range p.required {
+		missing[path] = true
 	}
-	return paths, nil
+	tr := tar.NewReader(r)
+	for len(missing) > 0 {
+		h, err := tr.Next()
+		if err == io.EOF {
+			var paths []string
+			for _, path := range p.required {
+				if missing[path] {
+					paths = append(paths, path)
+					delete(missing, path)
+				}
+			}
+			return fmt.Errorf("Missing required sync path in archive: %s", strings.Join(paths, ", "))
+		}
+		if err != nil {
+			return fmt.Errorf("verify Pi archive: %w", err)
+		}
+		delete(missing, strings.TrimSuffix(h.Name, "/"))
+	}
+	return nil
 }
 
 //go:embed guest/sync.sh
@@ -101,8 +195,12 @@ func (s *Sandbox) syncPi() error {
 	if err := sbx("exec", s.name, "bash", "-c", syncScript, "bash", guestHome, "--check-idle").Run(); err != nil {
 		return err
 	}
-	root := filepath.Join(s.home, ".pi")
-	paths, err := syncPaths(filepath.Join(root, "agent"), filepath.Join(s.kit, "sync-paths.txt"))
+	plan, err := syncPaths(s.agent, filepath.Join(s.kit, "sync-paths.txt"), s.version)
+	if err != nil {
+		return err
+	}
+	paths := plan.paths
+	packages, err := packagePins(s.agent, paths)
 	if err != nil {
 		return err
 	}
@@ -117,16 +215,35 @@ func (s *Sandbox) syncPi() error {
 	if err := os.Remove(archive.Name()); err != nil {
 		return err
 	}
-	args := []string{"-C", root, "-cf", "-", "--"}
-	tar := exec.Command("tar", append(args, paths...)...)
-	tar.Stdout, tar.Stderr = archive, os.Stderr
-	if err := tar.Run(); err != nil {
+	args := []string{"-cf", "-", "--exclude=node_modules", "--exclude=.git",
+		"--exclude=*.node", "--exclude=*.so", "--exclude=*.dylib", "--exclude=*.dll", "--exclude=*.exe"}
+	if len(paths) == 0 {
+		// tar needs an explicit empty file list for an install without config.
+		args = append(args, "-T", os.DevNull)
+	} else {
+		args = append(args, "-C", s.agent)
+	}
+	args = append(args, "--")
+	cmd := exec.Command("tar", append(args, paths...)...)
+	cmd.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
+	cmd.Stdout, cmd.Stderr = archive, os.Stderr
+	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("archive Pi: %w", err)
+	}
+	if err := plan.verifyArchive(io.NewSectionReader(archive, 0, math.MaxInt64)); err != nil {
+		return err
 	}
 	if _, err := archive.Seek(0, 0); err != nil {
 		return err
 	}
-	install := sbx("exec", "-i", s.name, "bash", "-c", syncScript, "bash", guestHome)
+	// The guest may need GitHub HTTPS credentials to fetch private packages.
+	if s.syncGH {
+		if err := s.syncGitHub(); err != nil {
+			return err
+		}
+	}
+	args = []string{"exec", "-i", s.name, "bash", "-c", syncScript, "bash", guestHome, s.version}
+	install := sbx(append(args, packages...)...)
 	install.Stdin = archive
 	return install.Run()
 }

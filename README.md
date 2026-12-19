@@ -1,6 +1,6 @@
 # pi-sandbox
 
-Run Pi in a reusable Docker sandbox for each project directory on Linux.
+Run Pi in a reusable Linux Docker sandbox for each project directory.
 
 > [!WARNING]
 > The sandbox mounts your project directory read-write, so edits affect your host files.
@@ -14,8 +14,8 @@ Run Pi in a reusable Docker sandbox for each project directory on Linux.
 Build the launcher with **Go 1.22 or later**. The binary embeds the guest scripts. Go is not required at runtime.
 
 - `--help`, `--version`, and `--name` need only the binary. All other actions require [Docker Sandboxes (`sbx`)](https://docs.docker.com/sandboxes-cli/install/) with retained local kit volumes.
-- Launching Pi, opening a shell, or syncing also requires Git and a managed Pi installation under `~/.pi/agent`. Use the [official Pi installer](https://docs.pi.dev/latest/quickstart) rather than a global npm install.
-- Syncs, including the first launch, require host `tar` and enough temporary space for the uncompressed archive. The sandbox runs the copied host installation, so the Pi executable and native plugins must be compatible with the Linux guest.
+- Launching Pi, opening a shell, or syncing also requires Git.
+- First launch and sync require Pi (managed or on `PATH`) and `tar` on the host. The sandbox needs access to `pi.dev`, npm, and any Git package remotes.
 
 Tested with Docker Sandboxes (`sbx`) v0.56.0. Check your installed version with `sbx version`.
 
@@ -25,19 +25,17 @@ Clone the repository, then build and install the launcher:
 git clone https://github.com/grgoruzicanin/pi-sandbox.git
 cd pi-sandbox
 go build -o bin/pi-sandbox ./cmd/pi-sandbox
-install -Dm755 bin/pi-sandbox ~/.local/bin/pi-sandbox
+mkdir -p ~/.local/bin
+install -m755 bin/pi-sandbox ~/.local/bin/pi-sandbox
 ```
 
 Install the default kit from the same directory.
 
-> [!WARNING]
-> **Upgrading?** These commands overwrite the installed `kit.yaml` and `sync-paths.txt`.
-> Back up your changes first, then reapply them before launching or syncing.
-> The default `sync-paths.txt` **re-enables copying saved Pi and MCP credentials** if you previously excluded them.
-
 ```bash
-install -Dm644 pi-sandbox-kit/pi-sandbox-kit.yaml "${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit/kit.yaml"
-install -Dm644 pi-sandbox-kit/sync-paths.txt "${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit/sync-paths.txt"
+kit="${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit"
+mkdir -p "$kit"
+install -m644 pi-sandbox-kit/pi-sandbox-kit.yaml "$kit/kit.yaml"
+install -m644 pi-sandbox-kit/sync-paths.txt pi-sandbox-kit/pi-agent-dir.txt "$kit/"
 ```
 
 Ensure `~/.local/bin` is on your `PATH`.
@@ -82,20 +80,29 @@ Only the default launch and `--sync` accept Pi arguments. Put `--` before them, 
 
 ## Sync configuration
 
-On first launch and each sync, the launcher replaces the sandbox’s Pi setup using `sync-paths.txt` beside the selected kit’s `kit.yaml`. The [default list](pi-sandbox-kit/sync-paths.txt) includes Pi, settings, plugins, and **saved Pi and MCP credentials**. Host sessions and project trust decisions stay on the host.
+First launch and sync install the host's exact Pi version in the sandbox, including downgrades. With `settings.json` enabled, sync also matches user-level npm package versions and Git commits. Ordinary launches reuse the installation.
 
-Edit the installed `sync-paths.txt` to add files or comment out entries:
+Configure two files beside `kit.yaml`:
+
+- `pi-agent-dir.txt` — host Pi directory (default: `PI_CODING_AGENT_DIR` or `~/.pi/agent`). Use an absolute path or `~/…`.
+- [`sync-paths.txt`](pi-sandbox-kit/sync-paths.txt) — files to copy, including **saved Pi and MCP credentials** by default. Host sessions and project trust decisions stay on the host.
+
+Add or comment out paths relative to the Pi directory:
 
 ```text
 my-plugin/settings.json
 # mcp-auth.json
 ```
 
-Use one path relative to `~/.pi/agent` per line, without a trailing slash. Directories copy in full. Missing paths are skipped unless prefixed with `!`. `{version}` expands to the active Pi version.
+Use one path per line without a trailing slash. Prefix required paths with `!`. `{version}` expands to the host Pi version. The top-level `bin`, `install`, `npm`, and `git` directories are reserved for the sandbox.
+
+Sync excludes `node_modules`, `.git`, `*.node`, `*.so`, `*.dylib`, `*.dll`, and `*.exe` from all synced resources, not just extensions. If an exclusion matches a path marked as required (`!`), sync fails.
+
+For local extensions, declare runtime dependencies in `extensions/package.json` (shared) or `extensions/<name>/package.json`. The sandbox runs `npm ci` with a `package-lock.json` or `npm-shrinkwrap.json`, otherwise `npm install` without creating a lockfile. It skips dev dependencies and lifecycle scripts, so dependencies that require install scripts may need additional setup.
 
 Review `mcp.json` for inline secrets even if you exclude `mcp-auth.json`. Close Pi on the host and in the sandbox, then run `pi-sandbox --sync-only` to apply changes.
 
-The launcher unlinks the temporary file before writing credentials and sends the archive only after host `tar` succeeds. Sync uses `flock` inside the sandbox to reject overlapping Pi replacements. It keeps the previous installation until the new `pi --version` succeeds. If replacement or verification fails, sync restores the previous installation. If rollback itself fails, sync prints the recovery directory and leaves it intact. Optional GitHub setup runs separately after verification.
+Sync rejects overlapping runs and restores the previous installation if replacement fails. If rollback fails, sync prints the recovery directory.
 
 **To restore Pi after an interrupted sync (e.g., a forced shutdown or `SIGKILL`):**
 
@@ -151,7 +158,7 @@ Only enable this for trusted sandboxes: they can act as your GitHub account. The
 | `PI_SANDBOX_IMAGE` | Override the kit's base image (default: `docker.io/sbx/shell-image:latest`). The kit builder must be able to access the image. |
 | `PI_SANDBOX_KIT` | Override the kit directory (default: `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`). |
 
-Custom images must provide the `agent` account, Bash, GNU coreutils (including `mktemp` and `mv -T`) or compatible tools, `tar`, `flock`, and `pgrep`. GitHub authentication additionally requires `gh`.
+The kit adds Node.js 24 and npm. Custom base images must be compatible with the Debian Node.js binaries and provide the `agent` account, Bash, GNU coreutils (including `mktemp` and `mv -T`) or compatible tools, `curl`, Git, `tar`, `flock`, and `pgrep`. GitHub authentication additionally requires `gh`.
 
 ## Tests
 
@@ -176,7 +183,7 @@ If you already removed the sandbox but kept its volumes, use `sbx volume ls` to 
 
 ### Installed kit (optional)
 
-Review `kit.yaml` and `sync-paths.txt` in `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`. Back up any customizations, then delete just those two files if you no longer need them. Leave any separate `PI_SANDBOX_KIT` directory untouched.
+Review `kit.yaml`, `sync-paths.txt`, and `pi-agent-dir.txt` in `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`. Back up any customizations, then delete just those files if you no longer need them. Leave any separate `PI_SANDBOX_KIT` directory untouched.
 
 ### Launcher
 

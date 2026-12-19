@@ -15,7 +15,7 @@ const usage = `Usage: pi-sandbox [--sync] [DIRECTORY] [-- PI_ARGUMENTS...]
        pi-sandbox --help | -h
 DIRECTORY defaults to the current directory. Example: pi-sandbox -- --continue
 Default: create/reuse the directory sandbox and launch Pi.
---sync replaces its Pi setup with a fresh host copy, then launches Pi.
+--sync reinstalls host Pi and package versions, refreshes configuration, then launches Pi.
 --sync-only does the same without launching Pi.
 --rm keeps volumes. Use --rm --volumes to delete them, including sessions.
 Exit Pi in the target sandbox before syncing.

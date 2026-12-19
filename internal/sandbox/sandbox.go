@@ -14,6 +14,7 @@ import (
 
 type Sandbox struct {
 	name, project, home, kit string
+	agent, version           string
 	syncGH                   bool
 }
 
@@ -109,15 +110,6 @@ func readableFile(path string) error {
 	return f.Close()
 }
 
-func executableFile(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	_, err = exec.LookPath(path)
-	return err == nil
-}
-
 func (s *Sandbox) checkLaunch() error {
 	if err := require("sbx"); err != nil {
 		return err
@@ -127,11 +119,6 @@ func (s *Sandbox) checkLaunch() error {
 	}
 	if err := readableFile(filepath.Join(s.kit, "sync-paths.txt")); err != nil {
 		return err
-	}
-	agent := filepath.Join(s.home, ".pi", "agent")
-	if !executableFile(filepath.Join(agent, "bin", "pi")) ||
-		readableFile(filepath.Join(agent, "install", "current-version")) != nil {
-		return errors.New("This launcher expects the managed Pi install under ~/.pi/agent.")
 	}
 	// Non-repositories are allowed. Never widen a mount to reach Git metadata.
 	if out, err := exec.Command("git", "-C", s.project, "rev-parse", "--absolute-git-dir").Output(); err == nil {
@@ -194,18 +181,20 @@ func (s Sandbox) prepare(forceSync bool) error {
 			return err
 		}
 	}
+	s.agent, err = s.agentDir()
+	if err != nil {
+		return err
+	}
+	s.version, err = hostVersion(s.agent)
+	if err != nil {
+		return err
+	}
 	if !exists {
 		if err := s.create(); err != nil {
 			return err
 		}
 	}
-	if err := s.syncPi(); err != nil {
-		return err
-	}
-	if s.syncGH {
-		return s.syncGitHub()
-	}
-	return nil
+	return s.syncPi()
 }
 
 func (s *Sandbox) syncGitHub() error {

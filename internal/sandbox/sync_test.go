@@ -24,39 +24,127 @@ func TestSyncPaths(t *testing.T) {
 	root := t.TempDir()
 	agent, manifest := root+"/agent", root+"/manifest"
 	version := agent + "/install/current-version"
-	write(t, version, "1.0+build\n")
-	write(t, agent+"/install/releases/1.0+build/pi", "")
+	write(t, version, "1.0.0+build\n")
+	write(t, agent+"/config/1.0.0+build", "")
 	if err := os.Symlink(root, agent+"/link"); err != nil {
 		t.Fatal(err)
 	}
-	write(t, agent+"/npm", "not a directory")
-	write(t, manifest, "# comment\nmissing\nnpm/node_modules\nnpm/node_modules/pkg\n!install/releases/{version}")
-	if paths, err := syncPaths(agent, manifest); err != nil || len(paths) != 1 || paths[0] != "agent/install/releases/1.0+build" {
-		t.Fatalf("got %q, %v", paths, err)
+	write(t, manifest, "# comment\nmissing\n!config/{version}")
+	if plan, err := syncPaths(agent, manifest, "1.0.0+build"); err != nil || len(plan.paths) != 1 || plan.paths[0] != "config/1.0.0+build" {
+		t.Fatalf("got %+v, %v", plan, err)
 	}
-	for _, path := range []string{"!missing", "!npm/node_modules", "!", ".", "..", "/abs", "a/../b", "a//b", "a/", "link/manifest"} {
-		write(t, manifest, "install/current-version\n"+path)
-		if _, err := syncPaths(agent, manifest); err == nil {
+	for _, path := range []string{"!missing", "!", ".", "..", "/abs", "a/../b", "a//b", "a/", "link/manifest", "bin/pi", "install", "npm", "git"} {
+		write(t, manifest, path)
+		if _, err := syncPaths(agent, manifest, "1.0.0"); err == nil {
 			t.Errorf("accepted %q", path)
 		}
 	}
-	write(t, manifest, "install/current-version")
 	for _, v := range []string{"", ".", "..", "a/b", "a b"} {
 		write(t, version, v+"\n")
-		if _, err := syncPaths(agent, manifest); err == nil {
+		if _, err := hostVersion(agent); err == nil {
 			t.Errorf("accepted version %q", v)
 		}
 	}
 }
 
+func TestAgentDirConfig(t *testing.T) {
+	root := t.TempDir()
+	s := Sandbox{home: root, kit: root}
+	t.Setenv("PI_CODING_AGENT_DIR", root)
+	file := root + "/pi-agent-dir.txt"
+	write(t, file, "# Replace this line with an absolute or ~/ path.\n\n  ~/custom agent  \n  # comment\n")
+	if got, err := s.agentDir(); err != nil || got != root+"/custom agent" {
+		t.Fatalf("configured directory: %q, %v", got, err)
+	}
+	write(t, file, "  # comment\n\n")
+	if got, err := s.agentDir(); err != nil || got != root {
+		t.Fatalf("environment fallback: %q, %v", got, err)
+	}
+	for _, config := range []string{"# comment\nrelative\n", "~/first\n~/second\n"} {
+		write(t, file, config)
+		if _, err := s.agentDir(); err == nil {
+			t.Errorf("accepted invalid configuration %q", config)
+		}
+	}
+}
+
+func TestUnmanagedHost(t *testing.T) {
+	root := t.TempDir()
+	s := Sandbox{home: root, kit: root}
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	dir, err := s.agentDir()
+	if err != nil || dir != root+"/.pi/agent" {
+		t.Fatalf("default: %q, %v", dir, err)
+	}
+	t.Setenv("PATH", root)
+	write(t, root+"/pi", "#!/bin/sh\n[ \"$1\" = --version ] && echo 1.2.3-beta.1\n")
+	if got, err := hostVersion(dir); err != nil || got != "1.2.3-beta.1" {
+		t.Fatalf("global Pi: %q, %v", got, err)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", root)
+	dir, err = s.agentDir()
+	if err != nil || dir != root {
+		t.Fatalf("environment: %q, %v", dir, err)
+	}
+}
+
+func initGitPackage(t *testing.T, root string) string {
+	t.Helper()
+	dir := root + "/git/github.com/user/plugin"
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git: %v: %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", dir)
+	git("-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "pin")
+	return git("-C", dir, "rev-parse", "HEAD")
+}
+
+func TestGitPins(t *testing.T) {
+	root := t.TempDir()
+	head := initGitPackage(t, root)
+	for _, repo := range []string{
+		"git:github.com/user/plugin",
+		"https://github.com/user/plugin",
+		"https://github.com/user/plugin.git",
+		"git:git@github.com:user/plugin",
+		"ssh://git@github.com/user/plugin",
+	} {
+		for _, ref := range []string{"", "/", "@main", "/@main", "@plugin@1.2.3"} {
+			if got, err := gitPin(root, repo+ref); err != nil || got != repo+"@"+head {
+				t.Errorf("%s: got %q, %v", repo+ref, got, err)
+			}
+		}
+	}
+	write(t, root+"/settings.json", `{"packages":["npm:missing"]}`)
+	if _, err := packagePins(root, nil); err != nil {
+		t.Fatalf("excluded settings: %v", err)
+	}
+	if _, err := packagePins(root, []string{"settings.json"}); err == nil {
+		t.Fatal("silently accepted missing package")
+	}
+}
+
 // Run the embedded scripts and real tar against a temporary guest tree.
-// Only sbx and the guest process list are simulated.
+// Simulate sbx, the guest process list, and network installers.
 const fakeSBX = `#!/usr/bin/env bash
 set -eu
 case "$1" in
   ls) [[ ! -e "$GUEST" ]] || echo test ;;
   create) mkdir "$GUEST" ;;
+  secret) [[ $2 == set && $3 == github ]] && touch "$GUEST/secret" ;;
   exec)
+    if [[ $3 == gh ]]; then
+      case "$4" in
+        --version) exit 0 ;;
+        api) test -f "$GUEST/secret"; exit 0 ;;
+        auth) [[ $5 == setup-git ]]; touch "$GUEST/git-ready"; exit 0 ;;
+      esac
+    fi
     shift
     if [[ $1 == -i ]]; then
       shift
@@ -71,15 +159,48 @@ esac
 func TestPrepare(t *testing.T) {
 	root := t.TempDir()
 	s := Sandbox{name: "test", project: root, home: root + "/home", kit: root + "/kit"}
-	host := s.home + "/.pi/agent"
+	host := s.home + "/custom agent"
 	guest := root + "/guest"
+	node, _ := exec.LookPath("node")
+	npm, _ := exec.LookPath("npm")
 	t.Setenv("GUEST", guest)
 	t.Setenv("PATH", root+"/bin:"+os.Getenv("PATH"))
 	write(t, root+"/bin/sbx", fakeSBX)
 	write(t, root+"/bin/pgrep", "#!/bin/sh\nexit \"$PGREP_STATUS\"\n")
+	write(t, root+"/bin/curl", "#!/bin/sh\nexit 0\n")
+	write(t, root+"/bin/node", `#!/bin/bash
+set -eu
+if [[ ${3:-} != ./npm/node_modules/@scope/pkg/package.json ]]; then
+  exec "$REAL_NODE" "$@"
+fi
+cut -d@ -f3 pins
+`)
+	write(t, root+"/bin/npm", `#!/bin/bash
+set -eu
+if [[ $PWD == */agent/extensions* ]]; then
+  exec "$REAL_NPM" "$@"
+fi
+[[ $1 == ci ]]
+mkdir -p node_modules/.bin
+cat >node_modules/.bin/pi <<'EOF'
+#!/bin/bash
+set -eu
+case "$1" in
+  --version)
+    if [[ ${FAIL_VERIFY:-} ]]; then exit 42; fi
+    basename "$(dirname "$(dirname "$(dirname "$0")")")" ;;
+  install)
+    if [[ $2 == git:github.com/* ]]; then test -f "$GUEST/git-ready"; fi
+    echo "$2" >> "$PI_CODING_AGENT_DIR/pins" ;;
+  *) exit 99 ;;
+esac
+EOF
+chmod +x node_modules/.bin/pi
+`)
 	t.Setenv("PGREP_STATUS", "1")
 	write(t, s.kit+"/kit.yaml", "")
-	write(t, s.kit+"/sync-paths.txt", "!bin/pi\n!install/current-version\nsettings.json\n")
+	write(t, s.kit+"/pi-agent-dir.txt", "~/custom agent\n")
+	write(t, s.kit+"/sync-paths.txt", "settings.json\nextensions\n")
 	// link/.. resolves to the kit, but lexical cleaning selects root instead.
 	if err := os.Mkdir(s.kit+"/child", 0700); err != nil {
 		t.Fatal(err)
@@ -89,20 +210,131 @@ func TestPrepare(t *testing.T) {
 	}
 	s.kit = root + "/link/.."
 	write(t, root+"/kit.yaml", "")
-	write(t, root+"/sync-paths.txt", "!bin/pi\n!install/current-version\n!auth.json\n")
-	write(t, host+"/install/current-version", "1.0\n")
-	const pi = "#!/bin/sh\ntest \"$1\" = --version\n"
-	write(t, host+"/bin/pi", pi)
-	write(t, host+"/settings.json", "old")
+	write(t, root+"/sync-paths.txt", "!auth.json\n")
+	// Pi accepts a leading UTF-8 BOM. Pin packages without changing the synced bytes.
+	const old = "\uFEFF" + `{"packages":[{"source":"npm:@scope/pkg@^1","skills":[]}]}`
+	const updated = `{"packages":["npm:@scope/pkg"]}`
+	setVersions := func(pi, pkg string) {
+		write(t, host+"/install/current-version", pi+"\n")
+		write(t, host+"/npm/node_modules/@scope/pkg/package.json", `{"name":"@scope/pkg","version":"`+pkg+`"}`)
+	}
+	checkVersions := func(pi, pkg string) {
+		t.Helper()
+		for file, want := range map[string]string{"install/current-version": pi, "pins": "npm:@scope/pkg@" + pkg} {
+			if got, err := os.ReadFile(guest + "/agent/" + file); err != nil || string(got) != want+"\n" {
+				t.Fatalf("%s: got %q, %v; want %q", file, got, err, want)
+			}
+		}
+	}
+	t.Run("global Pi before first host launch", func(t *testing.T) {
+		target := root + "/global-guest"
+		t.Setenv("GUEST", target)
+		write(t, root+"/bin/pi", "#!/bin/sh\n[ \"$1\" = --version ] && echo 1.2.3\n")
+		if err := s.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(target + "/agent/install/current-version"); err != nil || string(got) != "1.2.3\n" {
+			t.Fatalf("installed version: %q, %v", got, err)
+		}
+		if _, err := os.Stat(host); !os.IsNotExist(err) {
+			t.Fatalf("expected host agent directory to remain absent, got %v", err)
+		}
+		write(t, root+"/kit/sync-paths.txt", "!auth.json\n")
+		defer write(t, root+"/kit/sync-paths.txt", "settings.json\nextensions\n")
+		if err := s.prepare(true); err == nil || !strings.Contains(err.Error(), "Missing required sync path") {
+			t.Fatalf("expected missing required path, got %v", err)
+		}
+	})
+	setVersions("1.0.0", "1.2.3")
+	t.Run("private GitHub package on first launch", func(t *testing.T) {
+		private := s
+		private.syncGH = true
+		t.Setenv("GUEST", root+"/private-guest")
+		write(t, root+"/bin/gh", "#!/bin/sh\nexit 1\n")
+		initGitPackage(t, host)
+		write(t, host+"/settings.json", `{"packages":["git:github.com/user/plugin"]}`)
+		if err := private.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("local extension dependencies", func(t *testing.T) {
+		if node == "" || npm == "" {
+			t.Skip("requires node and npm")
+		}
+		target := root + "/extension-guest"
+		t.Setenv("GUEST", target)
+		t.Setenv("REAL_NODE", node)
+		t.Setenv("REAL_NPM", npm)
+		t.Setenv("npm_config_offline", "true")
+		t.Setenv("npm_config_cache", root+"/npm-cache")
+		local := s
+		local.kit = root + "/extension-kit"
+		write(t, local.kit+"/kit.yaml", "")
+		write(t, local.kit+"/pi-agent-dir.txt", "~/local\n")
+		write(t, local.kit+"/sync-paths.txt", "extensions\n")
+		write(t, s.home+"/local/install/current-version", "1.0.0\n")
+		ext := s.home + "/local/extensions"
+		write(t, ext+"/package.json", `{"dependencies":{"shared":"file:./fixtures/shared"}}`)
+		write(t, ext+"/fixtures/shared/package.json", `{"name":"shared","version":"1.0.0"}`)
+		write(t, ext+"/plugin/index.ts", `import "local-dep"`)
+		write(t, ext+"/plugin/package.json", `{"dependencies":{"local-dep":"file:./dep"},"scripts":{"postinstall":"exit 1"}}`)
+		write(t, ext+"/plugin/dep/package.json", `{"name":"local-dep","version":"1.0.0"}`)
+		lock := ext + "/plugin/package-lock.json"
+		write(t, lock, `{"lockfileVersion":3,"packages":{
+			"":{"dependencies":{"local-dep":"file:./dep"}},
+			"dep":{"name":"local-dep","version":"1.0.0"},
+			"node_modules/local-dep":{"resolved":"dep","link":true}
+		}}`)
+		if err := local.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+		installed := target + "/agent/extensions"
+		for _, path := range []string{"/node_modules/shared/package.json", "/plugin/node_modules/local-dep/package.json"} {
+			if _, err := os.Stat(installed + path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := os.Stat(installed + "/package-lock.json"); !os.IsNotExist(err) {
+			t.Fatalf("unexpected generated lockfile: %v", err)
+		}
+		// A stale lock must fail rather than silently updating dependencies.
+		write(t, lock, `{"lockfileVersion":3,"packages":{}}`)
+		if err := local.prepare(true); err == nil {
+			t.Fatal("accepted stale extension lockfile")
+		}
+		if _, err := os.Stat(installed + "/plugin/node_modules/local-dep/package.json"); err != nil {
+			t.Fatalf("previous installation lost: %v", err)
+		}
+	})
+	write(t, host+"/bin/pi", "#!/bin/sh\nexit 99\n")
+	write(t, host+"/extensions/node_modules/native/x", "")
+	write(t, host+"/extensions/binding.node", "")
+	write(t, host+"/settings.json", old)
 	write(t, host+"/auth.json", "excluded")
+	t.Run("required path excluded by tar", func(t *testing.T) {
+		target := root + "/excluded-guest"
+		t.Setenv("GUEST", target)
+		manifest := s.kit + "/sync-paths.txt"
+		write(t, manifest, "!extensions\n!extensions/binding.node\n")
+		if err := s.prepare(false); err == nil || !strings.Contains(err.Error(), "extensions/binding.node") {
+			t.Fatalf("expected missing archive entry, got %v", err)
+		}
+		if _, err := os.Stat(target + "/received"); !os.IsNotExist(err) {
+			t.Fatal("sent incomplete archive to guest")
+		}
+	})
+	write(t, s.kit+"/sync-paths.txt", "!settings.json\n!extensions\n")
 	if err := s.prepare(false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(guest + "/agent/auth.json"); !os.IsNotExist(err) {
-		t.Fatal("unexpected credential sync")
+	checkVersions("1.0.0", "1.2.3")
+	for _, path := range []string{"auth.json", "extensions/node_modules", "extensions/binding.node", "npm/node_modules"} {
+		if _, err := os.Stat(guest + "/agent/" + path); !os.IsNotExist(err) {
+			t.Fatalf("unexpected sync: %s", path)
+		}
 	}
-	write(t, host+"/settings.json", "new")
-	write(t, host+"/bin/pi", "#!/bin/sh\nexit 42\n")
+	write(t, host+"/settings.json", updated)
+	setVersions("2.0.0", "2.1.0")
 	if err := s.prepare(false); err != nil {
 		t.Fatalf("reuse: %v", err)
 	}
@@ -114,11 +346,13 @@ func TestPrepare(t *testing.T) {
 			t.Fatalf("expected exit %d, got %v", code, err)
 		}
 	}
+	t.Setenv("FAIL_VERIFY", "yes")
 	expectExit(t, 42)
-	if data, err := os.ReadFile(guest + "/agent/settings.json"); err != nil || string(data) != "old" {
+	t.Setenv("FAIL_VERIFY", "")
+	checkVersions("1.0.0", "1.2.3")
+	if data, err := os.ReadFile(guest + "/agent/settings.json"); err != nil || string(data) != old {
 		t.Fatalf("rollback: %q, %v", data, err)
 	}
-	write(t, host+"/bin/pi", pi)
 	t.Run("concurrent sync", func(t *testing.T) {
 		dir, err := os.Open(guest)
 		if err != nil {
@@ -133,9 +367,15 @@ func TestPrepare(t *testing.T) {
 	if err := s.prepare(true); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(guest + "/agent/settings.json"); err != nil || string(data) != "new" {
+	checkVersions("2.0.0", "2.1.0")
+	if data, err := os.ReadFile(guest + "/agent/settings.json"); err != nil || string(data) != updated {
 		t.Fatalf("replacement: %q, %v", data, err)
 	}
+	setVersions("1.0.0", "1.2.3")
+	if err := s.prepare(true); err != nil {
+		t.Fatal(err)
+	}
+	checkVersions("1.0.0", "1.2.3")
 	if err := os.Remove(guest + "/received"); err != nil {
 		t.Fatal(err)
 	}

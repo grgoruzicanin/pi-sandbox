@@ -51,17 +51,90 @@ cleanup() {
 trap cleanup EXIT
 trap "exit 1" HUP INT TERM
 
-tar --no-same-owner -xf - -C "$stage"
-test -f "$stage/agent/bin/pi"
-test -x "$stage/agent/bin/pi"
+version=$2
+shift 2
+mkdir -m 700 "$stage/config" "$stage/agent"
+tar --no-same-owner -xf - -C "$stage/config"
+
+# The interactive installer always selects latest. Use the same versioned
+# release manifests and releases-v1 layout, even when syncing a downgrade.
+(
+  export PI_CODING_AGENT_DIR="$stage/agent"
+  cd "$PI_CODING_AGENT_DIR"
+  release="install/releases/$version"
+  mkdir -p "$release" bin
+  for file in package.json package-lock.json; do
+    curl -fsSL --retry 3 "https://pi.dev/api/installer/releases/$version/$file" -o "$release/$file"
+  done
+  (cd "$release" && npm ci --ignore-scripts --min-release-age=0 --omit=dev --include=optional --no-fund --no-audit)
+  printf '%s\n' "$version" > install/current-version
+  printf '{"kind":"pi-managed-install","schemaVersion":1,"layout":"releases-v1","entrypoint":{"type":"script","path":"%s/bin/pi"}}\n' \
+    "$agent_dir" > install/managed-install.json
+  cat > bin/pi <<'EOF'
+#!/bin/sh
+set -eu
+PI_MANAGED_INSTALL_ROOT=$(dirname "$(dirname "$(readlink -f "$0")")")/install
+export PI_MANAGED_INSTALL_ROOT
+read -r version < "$PI_MANAGED_INSTALL_ROOT/current-version"
+exec "$PI_MANAGED_INSTALL_ROOT/releases/$version/node_modules/.bin/pi" "$@"
+EOF
+  chmod 755 bin/pi
+  # Later installs must not loosen the pins of earlier npm packages.
+  export npm_config_save_exact=true
+  for source in "$@"; do
+    bin/pi install "$source"
+  done
+  for source in "$@"; do
+    if [[ $source == npm:* ]]; then
+      spec=${source#npm:}
+      installed=$(node -p 'require(process.argv[1]).version' "./npm/node_modules/${spec%@*}/package.json")
+      if [[ $installed != "${spec##*@}" ]]; then
+        echo "Expected $source, got $installed." >&2
+        exit 1
+      fi
+    fi
+  done
+  # Discard temporary declarations made by pi install, not the host filters.
+  rm -f settings.json
+) </dev/null 9<&-
+cp -a "$stage/config/." "$stage/agent/"
 chmod 700 "$stage/agent"
 
-# Pi may have started while the host copy was streaming.
+# Rebuild shared and per-extension dependencies for the guest platform.
+# Match Pi's one-level discovery; never run npm through a directory symlink.
+extensions="$stage/agent/extensions"
+if [[ -d $extensions && ! -L $extensions ]]; then
+  for dir in "$extensions" "$extensions"/*; do
+    [[ -d $dir && ! -L $dir && -f $dir/package.json && ! -L $dir/package.json ]] || continue
+    (
+      cd "$dir"
+      needs_deps=$(node -p '
+        const pkg = require("./package.json");
+        [pkg.dependencies, pkg.optionalDependencies].some(deps => deps && Object.keys(deps).length > 0)
+      ')
+      [[ $needs_deps == true ]] || exit 0
+      echo "Installing dependencies for ${dir#"$stage/agent/"}"
+      if [[ -f package-lock.json || -f npm-shrinkwrap.json ]]; then
+        args=(ci)
+      else
+        args=(install --no-package-lock)
+      fi
+      npm "${args[@]}" --omit=dev --include=optional --ignore-scripts --no-fund --no-audit
+    ) </dev/null 9<&-
+  done
+fi
+
+# Pi may have started while the new installation was being built.
 check_idle
 replacing=1
 if [[ -e "$agent_dir" || -L "$agent_dir" ]]; then
   mv -T -- "$agent_dir" "$stage/previous"
 fi
 mv -T -- "$stage/agent" "$agent_dir"
-"$agent_dir/bin/pi" --version </dev/null 9<&-
+actual=$("$agent_dir/bin/pi" --version </dev/null 9<&-)
+if [[ $actual != "$version" ]]; then
+  echo "Expected Pi $version, got $actual." >&2
+  exit 1
+fi
+echo "Installed Pi $actual"
 replacing=0

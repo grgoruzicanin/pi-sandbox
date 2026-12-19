@@ -1,10 +1,5 @@
-# Paths relative to ~/.pi/agent. A leading ! marks a required path.
-!bin/pi
-!install/current-version
-!install/releases/{version}
-install/managed-install.json
-bin/fd
-bin/rg
+# Portable paths relative to the host Pi agent directory. ! means required.
+# Including settings.json also installs configured npm and Git packages.
 
 # Configuration and credentials
 auth.json
@@ -24,11 +19,7 @@ CLAUDE.MD
 SYSTEM.md
 APPEND_SYSTEM.md
 
-# Packages and resources
-npm/node_modules
-npm/package.json
-npm/package-lock.json
-git
+# Local resources
 extensions
 skills
 prompts
