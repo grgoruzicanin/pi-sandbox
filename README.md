@@ -11,13 +11,19 @@ Run Pi in a reusable Linux Docker sandbox for each project directory.
 
 ## Install
 
-Build the launcher with **Go 1.22 or later**. The binary embeds the guest scripts. Go is not required at runtime.
+The launcher runs on Linux, macOS, and Windows. The sandbox is always Linux and requires a [supported host and virtualization setup](https://docs.docker.com/sandboxes-cli/install/).
 
-The launcher supports Linux, macOS, and Windows hosts. The sandbox itself is always Linux. Running it requires an OS, architecture, and virtualization setup supported by [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/); building and running the default tests do not require a sandbox.
+| Host dependency | Required? | Needed for |
+| --- | --- | --- |
+| Docker Sandboxes (`sbx`) | Required | All commands except help, `version`, and `name`. Must support retained local kit volumes. |
+| Git | Required | Launching Pi, opening a shell, and syncing. |
+| Pi (managed or on `PATH`) | Required | First launch and sync. |
+| Go 1.22+ | Build and test only | Building the launcher and running tests. |
+| GitHub CLI (`gh`) | Optional | [GitHub authentication](#github-authentication). Also needed in the sandbox if enabled. |
 
-- Launcher help, `version` (`--version`), and `name` need only the binary. All other actions require [Docker Sandboxes (`sbx`)](https://docs.docker.com/sandboxes-cli/install/) with retained local kit volumes.
-- Launching Pi, opening a shell, or syncing also requires Git.
-- First launch and sync require Pi (managed or on `PATH`) on the host. The sandbox needs access to `pi.dev`, npm, and any Git package remotes.
+The launcher embeds the guest scripts. Building the launcher and running the default tests do not require a sandbox.
+
+First launch and sync require sandbox access to `pi.dev`, npm, and any Git package remotes.
 
 Tested with Docker Sandboxes (`sbx`) v0.56.0. Check your installed version with `sbx version`.
 
