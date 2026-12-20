@@ -9,11 +9,11 @@ import (
 )
 
 func piVersionCommand() *exec.Cmd {
-	return exec.Command("pi", "--version")
+	return exec.Command(piCLI, "--version")
 }
 
 func githubCredentialCommand() string {
-	return "env -u GH_TOKEN -u GITHUB_TOKEN gh auth token --hostname github.com"
+	return "env -u GH_TOKEN -u GITHUB_TOKEN " + ghCLI + " auth token --hostname github.com"
 }
 
 // Let sbx own the terminal, signals, and exit status.

@@ -126,7 +126,7 @@ func gitPin(agent, source string) (string, error) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return "", err
 	}
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "HEAD").Output()
+	out, err := exec.Command(gitCLI, "-C", dir, "rev-parse", "--verify", "HEAD").Output()
 	commit := strings.TrimSpace(string(out))
 	if err != nil || !commitID.MatchString(commit) {
 		return "", fmt.Errorf("cannot determine HEAD of %s", dir)

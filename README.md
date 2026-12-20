@@ -83,6 +83,7 @@ pi-sandbox sync [DIRECTORY]
 pi-sandbox shell [DIRECTORY]
 pi-sandbox stop [DIRECTORY]
 pi-sandbox rm [--volumes] [DIRECTORY]
+pi-sandbox sbx [ARG...]
 ```
 
 `DIRECTORY` defaults to the current directory. For Git projects, use a repository root that contains its Git metadata. The launcher rejects your home directory and its ancestors.
@@ -97,6 +98,7 @@ pi-sandbox rm [--volumes] [DIRECTORY]
 | `pi-sandbox stop` | Stop the sandbox without removing it. |
 | `pi-sandbox rm` | Remove the sandbox and keep its volumes, including Pi sessions. |
 | `pi-sandbox rm --volumes` | Remove the sandbox and permanently delete all its volumes, including Pi sessions. |
+| `pi-sandbox sbx` | Run `sbx` directly, passing all remaining arguments unchanged. |
 | `pi-sandbox -h`, `pi-sandbox --help` | Show help. |
 | `pi-sandbox --version` | Print the launcher version. Use `pi-sandbox --pi-args --version` for Pi itself. |
 

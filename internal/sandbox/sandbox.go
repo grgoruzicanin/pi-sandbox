@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	_ "embed"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,6 +18,15 @@ type Sandbox struct {
 
 const guestHome = "/home/agent/.pi"
 
+// Executable names used by the launcher, independent of its public subcommands.
+const (
+	sbxCLI  = "sbx"
+	gitCLI  = "git"
+	ghCLI   = "gh"
+	piCLI   = "pi"
+	bashCLI = "bash"
+)
+
 func require(command string) error {
 	if _, err := exec.LookPath(command); err != nil {
 		return fmt.Errorf("Missing required command: %s", command)
@@ -27,7 +35,7 @@ func require(command string) error {
 }
 
 func sbx(args ...string) *exec.Cmd {
-	cmd := exec.Command("sbx", args...)
+	cmd := exec.Command(sbxCLI, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd
 }
@@ -54,22 +62,27 @@ func (s *Sandbox) Shell() error {
 	if err := s.prepare(false); err != nil {
 		return err
 	}
-	return execSBX("exec", "-it", s.name, "bash")
+	return execSBX("exec", "-it", s.name, bashCLI)
 }
 
 func (s *Sandbox) Sync() error {
 	return s.prepare(true)
 }
 
-func (s *Sandbox) Stop() error {
-	if err := require("sbx"); err != nil {
+// RunSBX forwards arguments without selecting or preparing a sandbox.
+func RunSBX(args ...string) error {
+	if err := require(sbxCLI); err != nil {
 		return err
 	}
-	return execSBX("stop", s.name)
+	return execSBX(args...)
+}
+
+func (s *Sandbox) Stop() error {
+	return RunSBX("stop", s.name)
 }
 
 func (s *Sandbox) Remove(volumes bool) error {
-	if err := require("sbx"); err != nil {
+	if err := require(sbxCLI); err != nil {
 		return err
 	}
 	if !volumes {
@@ -101,17 +114,17 @@ func readableFile(path string) error {
 }
 
 func (s *Sandbox) checkLaunch() error {
-	if err := require("sbx"); err != nil {
+	if err := require(sbxCLI); err != nil {
 		return err
 	}
-	if err := require("git"); err != nil {
+	if err := require(gitCLI); err != nil {
 		return err
 	}
 	if err := readableFile(filepath.Join(s.kit, "sync-paths.txt")); err != nil {
 		return err
 	}
 	// Non-repositories are allowed. Never widen a mount to reach Git metadata.
-	if out, err := exec.Command("git", "-C", s.project, "rev-parse", "--absolute-git-dir").Output(); err == nil {
+	if out, err := exec.Command(gitCLI, "-C", s.project, "rev-parse", "--absolute-git-dir").Output(); err == nil {
 		dir := filepath.Clean(filepath.FromSlash(strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r")))
 		if !within(s.project, dir) {
 			return fmt.Errorf("Git metadata is outside the selected directory: %s\nUse the main repository root or a standalone clone instead.", dir)
@@ -151,7 +164,7 @@ func (s Sandbox) prepare(forceSync bool) error {
 	exists := slices.Contains(strings.Split(list, "\n"), s.name)
 	if exists && !forceSync {
 		// A failed probe must never trigger replacement.
-		status, err := output("exec", s.name, "bash", "-c", statusScript, "bash", guestHome)
+		status, err := output("exec", s.name, bashCLI, "-c", statusScript, bashCLI, guestHome)
 		if err != nil {
 			return err
 		}
@@ -164,7 +177,7 @@ func (s Sandbox) prepare(forceSync bool) error {
 		}
 	}
 	if s.syncGH {
-		if err := require("gh"); err != nil {
+		if err := require(ghCLI); err != nil {
 			return err
 		}
 	}
@@ -185,17 +198,17 @@ func (s Sandbox) prepare(forceSync bool) error {
 }
 
 func (s *Sandbox) syncGitHub() error {
-	check := sbx("exec", s.name, "gh", "--version")
+	check := sbx("exec", s.name, ghCLI, "--version")
 	check.Stdout = nil
 	if err := check.Run(); err != nil {
-		return errors.New("GitHub sync requires gh in the sandbox.")
+		return fmt.Errorf("GitHub sync requires %s in the sandbox.", ghCLI)
 	}
 	// The proxy resolves the saved login on the host, not in the sandbox.
 	if err := sbx("secret", "set", "github", "--sandbox", s.name, "--force", "--command", githubCredentialCommand()).Run(); err != nil {
 		return err
 	}
-	if err := sbx("exec", s.name, "gh", "api", "user", "--silent").Run(); err != nil {
+	if err := sbx("exec", s.name, ghCLI, "api", "user", "--silent").Run(); err != nil {
 		return err
 	}
-	return sbx("exec", s.name, "gh", "auth", "setup-git", "--hostname", "github.com").Run()
+	return sbx("exec", s.name, ghCLI, "auth", "setup-git", "--hostname", "github.com").Run()
 }

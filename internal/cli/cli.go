@@ -18,6 +18,7 @@ const usage = `Usage: pi-sandbox [--sync] [DIRECTORY] [--pi-args ARG...]
        pi-sandbox shell [DIRECTORY]
        pi-sandbox stop [DIRECTORY]
        pi-sandbox rm [--volumes] [DIRECTORY]
+       pi-sandbox sbx [ARG...]
        pi-sandbox --version
        pi-sandbox --help | -h
 DIRECTORY defaults to the current directory.
@@ -30,6 +31,7 @@ sync reinstalls host Pi and package versions and refreshes configuration without
 shell opens Bash in the sandbox.
 stop stops the sandbox without removing it.
 rm keeps volumes. Use rm --volumes to delete them, including sessions.
+sbx runs sbx directly, passing all remaining arguments unchanged.
 Exit Pi in the target sandbox before syncing.
 Set PI_SANDBOX_SYNC_GH=1 to include the host github.com login on sync.
 Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT`
@@ -43,6 +45,7 @@ const (
 	actionShell   = "shell"
 	actionStop    = "stop"
 	actionRemove  = "rm"
+	actionSBX     = "sbx"
 )
 
 type options struct {
@@ -101,6 +104,9 @@ func parse(args []string) (options, error) {
 }
 
 func Run(args []string) error {
+	if len(args) > 0 && args[0] == actionSBX {
+		return sandbox.RunSBX(args[1:]...)
+	}
 	o, err := parse(args)
 	if err != nil {
 		return err

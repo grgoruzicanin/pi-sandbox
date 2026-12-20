@@ -27,6 +27,10 @@ func main() {
   log, err := os.OpenFile(os.Getenv("LOG"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
   if err != nil { panic(err) }
   defer log.Close()
+  if len(args) == 0 || args[0] == "--help" {
+    fmt.Fprintln(log, strings.Join(args, " "))
+    return
+  }
   switch args[0] {
   case "exec":
     if len(args) == 7 && args[1] == os.Getenv("NAME") && args[2] == "bash" && args[3] == "-c" {
@@ -74,6 +78,7 @@ func TestLifecycle(t *testing.T) {
 	t.Setenv("USERPROFILE", filepath.Join(root, "home"))
 	t.Setenv("PI_SANDBOX_KIT", filepath.Join(root, "kit"))
 	t.Setenv("LOG", filepath.Join(root, "calls"))
+	t.Setenv("FAIL", "")
 	t.Setenv("TEST_LAUNCHER", "1")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -115,12 +120,29 @@ func TestLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("sbx bypasses project setup", func(t *testing.T) {
+		write("calls", "")
+		cmd := launcher("sbx", "ls")
+		cmd.Dir = filepath.Join(root, "home")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("sbx ls from home: %v: %s", err, out)
+		}
+		if got, err := os.ReadFile(root + "/calls"); err != nil || string(got) != "ls\n" {
+			t.Fatalf("calls: %q, %v; want only sbx ls", got, err)
+		}
+	})
+
 	for _, tc := range []struct {
 		label, fail string
 		args        []string
 		code        int
 		calls       string
 	}{
+		{"bare sbx", "", []string{"sbx"}, 0, "\n"},
+		{"sbx help", "", []string{"sbx", "--help"}, 0, "--help\n"},
+		{"sbx arguments", "", []string{"sbx", "run", "--name", "two words", "--", "", "--pi-args"}, 0,
+			"run\x00--name\x00two words\x00--\x00\x00--pi-args\x00"},
+		{"sbx failure", "ls", []string{"sbx", "ls"}, 42, "ls\n"},
 		{"failed listing", "ls", nil, 42, "ls -q\n"},
 		{"failed probe", "probe", nil, 42, "ls -q\nprobe\n"},
 		{"keep volumes", "", []string{"rm"}, 0, "rm " + name + "\n"},

@@ -14,13 +14,13 @@ func githubCredentialCommand() string {
 	// assignments: cmd would include them in the environment variable values.
 	// Clear tokens each time the daemon resolves the saved login, not just
 	// when registering the command.
-	return `cmd.exe /d /c "set GH_TOKEN=&set GITHUB_TOKEN=&gh auth token --hostname github.com"`
+	return `cmd.exe /d /c "set GH_TOKEN=&set GITHUB_TOKEN=&` + ghCLI + ` auth token --hostname github.com"`
 }
 
 func piVersionCommand() *exec.Cmd {
-	path, err := exec.LookPath("pi")
+	path, err := exec.LookPath(piCLI)
 	if err != nil {
-		return exec.Command("pi", "--version")
+		return exec.Command(piCLI, "--version")
 	}
 	ext := filepath.Ext(path)
 	if !strings.EqualFold(ext, ".cmd") && !strings.EqualFold(ext, ".bat") {

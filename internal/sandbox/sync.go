@@ -279,7 +279,7 @@ func (p *syncPlan) writeArchive(w io.Writer, agent string) error {
 var syncScript string
 
 func (s *Sandbox) syncPi() error {
-	if err := sbx("exec", s.name, "bash", "-c", syncScript, "bash", guestHome, "--check-idle").Run(); err != nil {
+	if err := sbx("exec", s.name, bashCLI, "-c", syncScript, bashCLI, guestHome, "--check-idle").Run(); err != nil {
 		return err
 	}
 	plan, err := syncPaths(s.agent, filepath.Join(s.kit, "sync-paths.txt"), s.version)
@@ -313,7 +313,7 @@ func (s *Sandbox) syncPi() error {
 			return err
 		}
 	}
-	args := []string{"exec", "-i", s.name, "bash", "-c", syncScript, "bash", guestHome, s.version}
+	args := []string{"exec", "-i", s.name, bashCLI, "-c", syncScript, bashCLI, guestHome, s.version}
 	install := sbx(append(args, packages...)...)
 	install.Stdin = archive
 	return install.Run()
