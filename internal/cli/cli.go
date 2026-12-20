@@ -12,7 +12,7 @@ import (
 
 const helpHint = "Run pi-sandbox --help for usage."
 
-const usage = `Usage: pi-sandbox [--sync] [DIRECTORY] [--pi-args ARG...]
+const usage = `Usage: pi-sandbox [--sync] [DIRECTORY] [-- ARG...]
        pi-sandbox name [DIRECTORY]
        pi-sandbox sync [DIRECTORY]
        pi-sandbox shell [DIRECTORY]
@@ -22,7 +22,7 @@ const usage = `Usage: pi-sandbox [--sync] [DIRECTORY] [--pi-args ARG...]
        pi-sandbox --version
        pi-sandbox --help | -h
 DIRECTORY defaults to the current directory.
---pi-args passes all remaining arguments to Pi. Example: pi-sandbox --pi-args --continue
+Everything after -- goes directly to Pi. Example: pi-sandbox -- --continue
 Use ./stop to launch Pi in a directory named stop.
 Default: create/reuse the directory sandbox and launch Pi.
 name prints the sandbox name without creating it.
@@ -83,12 +83,12 @@ func parse(args []string) (options, error) {
 	if len(args) == 0 {
 		return o, nil
 	}
-	if args[0] == "--pi-args" {
+	if args[0] == "--" {
 		if o.action != actionRun {
 			return o, fmt.Errorf("%s does not accept Pi arguments.\n%s", o.action, helpHint)
 		}
 		if len(args) == 1 {
-			return o, fmt.Errorf("--pi-args requires at least one argument")
+			return o, fmt.Errorf("expected at least one Pi argument after --")
 		}
 		o.piArgs = args[1:]
 		return o, nil
@@ -98,7 +98,7 @@ func parse(args []string) (options, error) {
 	}
 	hint := helpHint
 	if o.action == actionRun {
-		hint = "Put --pi-args before Pi arguments, e.g. pi-sandbox --pi-args --continue.\n" + hint
+		hint = "Put -- before Pi arguments, e.g. pi-sandbox -- --continue.\n" + hint
 	}
 	return o, fmt.Errorf("Unexpected argument: %s\n%s", args[0], hint)
 }

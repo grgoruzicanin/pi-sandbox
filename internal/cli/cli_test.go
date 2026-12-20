@@ -62,9 +62,11 @@ func TestParse(t *testing.T) {
 	}{
 		{nil, options{action: "run", directory: "."}},
 		{[]string{"--version"}, options{action: "version", directory: "."}},
-		{[]string{"--pi-args", "--version"}, options{action: "run", directory: ".", piArgs: []string{"--version"}}},
-		{[]string{"--pi-args", "--continue"}, options{action: "run", directory: ".", piArgs: []string{"--continue"}}},
-		{[]string{"--sync", "a b", "--pi-args", "--help", ""}, options{action: "run", directory: "a b", syncBeforeLaunch: true, piArgs: []string{"--help", ""}}},
+		{[]string{"--", "--version"}, options{action: "run", directory: ".", piArgs: []string{"--version"}}},
+		{[]string{"--", "--continue"}, options{action: "run", directory: ".", piArgs: []string{"--continue"}}},
+		{[]string{"--", "fix the tests"}, options{action: "run", directory: ".", piArgs: []string{"fix the tests"}}},
+		{[]string{"./project", "--", "--resume"}, options{action: "run", directory: "./project", piArgs: []string{"--resume"}}},
+		{[]string{"--sync", "a b", "--", "--help", ""}, options{action: "run", directory: "a b", syncBeforeLaunch: true, piArgs: []string{"--help", ""}}},
 		{[]string{"name"}, options{action: "name", directory: "."}},
 		{[]string{"sync", "repo"}, options{action: "sync", directory: "repo"}},
 		{[]string{"shell"}, options{action: "shell", directory: "."}},
@@ -79,10 +81,10 @@ func TestParse(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
-		{"--version", "."}, {"--version", "--pi-args", "x"}, {"--version", "--help"},
-		{"--help", "."}, {"--continue"}, {"a", "b"}, {"shell", "--pi-args", "x"},
-		{"sync", "--pi-args", "x"}, {"rm", ".", "--volumes"}, {"--volumes"},
-		{"--pi-args"}, {"--", "--continue"},
+		{"--version", "."}, {"--version", "--", "x"}, {"--version", "--help"},
+		{"--help", "."}, {"--continue"}, {"a", "b"}, {"shell", "--", "x"},
+		{"sync", "--", "x"}, {"rm", ".", "--volumes"}, {"--volumes"},
+		{"--"},
 		{"stop", "--volumes"}, {"name", "--sync"},
 		{"--name"}, {"--sync-only"}, {"--shell"}, {"--stop"}, {"--rm"},
 	} {

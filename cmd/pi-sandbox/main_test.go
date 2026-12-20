@@ -140,8 +140,8 @@ func TestLifecycle(t *testing.T) {
 	}{
 		{"bare sbx", "", []string{"sbx"}, 0, "\n"},
 		{"sbx help", "", []string{"sbx", "--help"}, 0, "--help\n"},
-		{"sbx arguments", "", []string{"sbx", "run", "--name", "two words", "--", "", "--pi-args"}, 0,
-			"run\x00--name\x00two words\x00--\x00\x00--pi-args\x00"},
+		{"sbx arguments", "", []string{"sbx", "run", "--name", "two words", "--", "", "--sync"}, 0,
+			"run\x00--name\x00two words\x00--\x00\x00--sync\x00"},
 		{"sbx failure", "ls", []string{"sbx", "ls"}, 42, "ls\n"},
 		{"failed listing", "ls", nil, 42, "ls -q\n"},
 		{"failed probe", "probe", nil, 42, "ls -q\nprobe\n"},
@@ -150,7 +150,7 @@ func TestLifecycle(t *testing.T) {
 			"volume ls -q --sandbox " + name + "\nrm " + name + "\nvolume rm --force first second\n"},
 		{"failed removal", "rm", []string{"rm", "--volumes"}, 42,
 			"volume ls -q --sandbox " + name + "\nrm " + name + "\n"},
-		{"forward arguments", "", []string{"--pi-args", "--continue", "two words", "", "--"}, 0,
+		{"forward arguments", "", []string{"--", "--continue", "two words", "", "--"}, 0,
 			"ls -q\nprobe\nrun\x00--name\x00" + name + "\x00--\x00--continue\x00two words\x00\x00--\x00"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {

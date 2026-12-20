@@ -68,7 +68,7 @@ From your project root, choose one of these commands:
 cd ~/Projects/my-project
 
 pi-sandbox                         # Launch Pi
-pi-sandbox --pi-args --continue    # Continue the latest sandbox session
+pi-sandbox -- --continue           # Continue the latest sandbox session
 pi-sandbox shell                   # Open Bash in the sandbox
 pi-sandbox sync                    # Refresh the sandbox’s Pi setup without launching Pi
 pi-sandbox --sync                  # Refresh the setup and launch Pi
@@ -77,7 +77,7 @@ pi-sandbox --sync                  # Refresh the setup and launch Pi
 ## Commands
 
 ```text
-pi-sandbox [--sync] [DIRECTORY] [--pi-args ARG...]
+pi-sandbox [--sync] [DIRECTORY] [-- ARG...]
 pi-sandbox name [DIRECTORY]
 pi-sandbox sync [DIRECTORY]
 pi-sandbox shell [DIRECTORY]
@@ -100,9 +100,9 @@ pi-sandbox sbx [ARG...]
 | `pi-sandbox rm --volumes` | Remove the sandbox and permanently delete all its volumes, including Pi sessions. |
 | `pi-sandbox sbx` | Run `sbx` directly, passing all remaining arguments unchanged. |
 | `pi-sandbox -h`, `pi-sandbox --help` | Show help. |
-| `pi-sandbox --version` | Print the launcher version. Use `pi-sandbox --pi-args --version` for Pi itself. |
+| `pi-sandbox --version` | Print the launcher version. Use `pi-sandbox -- --version` for Pi itself. |
 
-When launching Pi, put `--pi-args` after any launcher options and directory. Everything that follows goes directly to Pi, for example `pi-sandbox --sync ./project --pi-args --continue`.
+When launching Pi, put `--` after any launcher options and directory. Everything that follows goes directly to Pi, for example `pi-sandbox --sync ./project -- -c` or `pi-sandbox -- "fix the tests"`.
 
 If a directory name matches a subcommand or starts with `-`, prefix it with `./`. For example, `pi-sandbox stop` stops the current sandbox, while `pi-sandbox ./stop` launches Pi in the `stop` directory.
 
@@ -154,7 +154,7 @@ pi-sandbox rm
 pi-sandbox
 ```
 
-On the same machine, launching from the same project path with the same `PI_SANDBOX_SLOT` automatically reattaches the volume. Use `/resume` in Pi to choose a conversation, or `pi-sandbox --pi-args --continue` to continue the latest one. A custom `--session-dir` outside the volume is not preserved.
+On the same machine, launching from the same project path with the same `PI_SANDBOX_SLOT` automatically reattaches the volume. Use `/resume` in Pi to choose a conversation, or `pi-sandbox -- --continue` to continue the latest one. A custom `--session-dir` outside the volume is not preserved.
 
 ## Git identity
 
