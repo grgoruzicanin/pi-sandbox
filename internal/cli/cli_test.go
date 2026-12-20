@@ -1,9 +1,59 @@
 package cli
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestUnknownArgumentSuggestsHelp(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(cwd); err != nil {
+			t.Errorf("restore working directory: %v", err)
+		}
+	})
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := Run([]string{"unknown-command"}); err == nil || !strings.Contains(err.Error(), "pi-sandbox --help") {
+		t.Errorf("expected help suggestion for unknown command, got %v", err)
+	}
+	for _, args := range [][]string{{"--unknown"}, {"repo", "extra"}, {"stop", "--unknown"}} {
+		_, err := parse(args)
+		if err == nil || !strings.Contains(err.Error(), "pi-sandbox --help") {
+			t.Errorf("parse(%q): expected help suggestion, got %v", args, err)
+		}
+	}
+	for _, args := range [][]string{{"stop", "stop"}, {"--sync", "missing"}, {"./missing"}} {
+		if err := Run(args); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Run(%q): expected missing directory error, got %v", args, err)
+		}
+	}
+	missingHome := filepath.Join(home, "missing-home")
+	t.Setenv("HOME", missingHome)
+	t.Setenv("USERPROFILE", missingHome)
+	if err := Run([]string{"unknown-command"}); err == nil || !strings.Contains(err.Error(), "missing-home") {
+		t.Errorf("expected missing home error, got %v", err)
+	}
+}
+
+func TestUnknownOptionSuggestsOnlyHelp(t *testing.T) {
+	_, err := parse([]string{"--synch"})
+	if err == nil || err.Error() != "Unknown option: --synch\n"+helpHint {
+		t.Errorf("unexpected option error: %v", err)
+	}
+}
 
 func TestParse(t *testing.T) {
 	for _, tc := range []struct {
@@ -12,10 +62,16 @@ func TestParse(t *testing.T) {
 	}{
 		{nil, options{action: "run", directory: "."}},
 		{[]string{"--version"}, options{action: "version", directory: "."}},
-		{[]string{"--", "--version"}, options{action: "run", directory: ".", piArgs: []string{"--version"}}},
-		{[]string{"--", "--continue"}, options{action: "run", directory: ".", piArgs: []string{"--continue"}}},
-		{[]string{"--sync", "a b", "--", "--help", ""}, options{action: "sync", directory: "a b", piArgs: []string{"--help", ""}}},
-		{[]string{"--rm", "--volumes", "repo"}, options{action: "rm", directory: "repo", volumes: true}},
+		{[]string{"--pi-args", "--version"}, options{action: "run", directory: ".", piArgs: []string{"--version"}}},
+		{[]string{"--pi-args", "--continue"}, options{action: "run", directory: ".", piArgs: []string{"--continue"}}},
+		{[]string{"--sync", "a b", "--pi-args", "--help", ""}, options{action: "run", directory: "a b", syncBeforeLaunch: true, piArgs: []string{"--help", ""}}},
+		{[]string{"name"}, options{action: "name", directory: "."}},
+		{[]string{"sync", "repo"}, options{action: "sync", directory: "repo"}},
+		{[]string{"shell"}, options{action: "shell", directory: "."}},
+		{[]string{"stop"}, options{action: "stop", directory: "."}},
+		{[]string{"./stop"}, options{action: "run", directory: "./stop"}},
+		{[]string{"rm"}, options{action: "rm", directory: "."}},
+		{[]string{"rm", "--volumes", "repo"}, options{action: "rm", directory: "repo", volumes: true}},
 	} {
 		got, err := parse(tc.args)
 		if err != nil || !reflect.DeepEqual(got, tc.want) {
@@ -23,9 +79,12 @@ func TestParse(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
-		{"--version", "."}, {"--version", "--"}, {"--version", "--help"},
-		{"--help", "."}, {"--continue"}, {"a", "b"}, {"--shell", "--"},
-		{"--sync-only", "--", "x"}, {"--rm", ".", "--volumes"}, {"--volumes"},
+		{"--version", "."}, {"--version", "--pi-args", "x"}, {"--version", "--help"},
+		{"--help", "."}, {"--continue"}, {"a", "b"}, {"shell", "--pi-args", "x"},
+		{"sync", "--pi-args", "x"}, {"rm", ".", "--volumes"}, {"--volumes"},
+		{"--pi-args"}, {"--", "--continue"},
+		{"stop", "--volumes"}, {"name", "--sync"},
+		{"--name"}, {"--sync-only"}, {"--shell"}, {"--stop"}, {"--rm"},
 	} {
 		if _, err := parse(args); err == nil {
 			t.Errorf("accepted %q", args)

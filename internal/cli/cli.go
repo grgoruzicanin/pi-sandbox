@@ -1,41 +1,53 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 
 	"github.com/grgoruzicanin/pi-sandbox/internal/sandbox"
 )
 
-const usage = `Usage: pi-sandbox [--sync] [DIRECTORY] [-- PI_ARGUMENTS...]
-       pi-sandbox {--name|--sync-only|--shell|--stop} [DIRECTORY]
-       pi-sandbox --rm [--volumes] [DIRECTORY]
+const helpHint = "Run pi-sandbox --help for usage."
+
+const usage = `Usage: pi-sandbox [--sync] [DIRECTORY] [--pi-args ARG...]
+       pi-sandbox name [DIRECTORY]
+       pi-sandbox sync [DIRECTORY]
+       pi-sandbox shell [DIRECTORY]
+       pi-sandbox stop [DIRECTORY]
+       pi-sandbox rm [--volumes] [DIRECTORY]
        pi-sandbox --version
        pi-sandbox --help | -h
-DIRECTORY defaults to the current directory. Example: pi-sandbox -- --continue
+DIRECTORY defaults to the current directory.
+--pi-args passes all remaining arguments to Pi. Example: pi-sandbox --pi-args --continue
+Use ./stop to launch Pi in a directory named stop.
 Default: create/reuse the directory sandbox and launch Pi.
---sync reinstalls host Pi and package versions, refreshes configuration, then launches Pi.
---sync-only does the same without launching Pi.
---rm keeps volumes. Use --rm --volumes to delete them, including sessions.
+name prints the sandbox name without creating it.
+sync reinstalls host Pi and package versions and refreshes configuration without launching Pi.
+--sync performs the same sync before launching Pi.
+shell opens Bash in the sandbox.
+stop stops the sandbox without removing it.
+rm keeps volumes. Use rm --volumes to delete them, including sessions.
 Exit Pi in the target sandbox before syncing.
 Set PI_SANDBOX_SYNC_GH=1 to include the host github.com login on sync.
 Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT`
 
 const (
-	actionRun      = "run"
-	actionHelp     = "help"
-	actionVersion  = "version"
-	actionName     = "name"
-	actionSync     = "sync"
-	actionSyncOnly = "sync-only"
-	actionShell    = "shell"
-	actionStop     = "stop"
-	actionRemove   = "rm"
+	actionRun     = "run"
+	actionHelp    = "help"
+	actionVersion = "version"
+	actionName    = "name"
+	actionSync    = "sync"
+	actionShell   = "shell"
+	actionStop    = "stop"
+	actionRemove  = "rm"
 )
 
 type options struct {
 	action, directory string
+	syncBeforeLaunch  bool
 	volumes           bool
 	piArgs            []string
 }
@@ -53,9 +65,10 @@ func parse(args []string) (options, error) {
 				o.action = actionVersion
 			}
 			return o, nil
-		case "--" + actionName, "--" + actionSync, "--" + actionSyncOnly,
-			"--" + actionShell, "--" + actionStop, "--" + actionRemove:
-			o.action, args = args[0][2:], args[1:]
+		case "--sync":
+			o.syncBeforeLaunch, args = true, args[1:]
+		case actionName, actionSync, actionShell, actionStop, actionRemove:
+			o.action, args = args[0], args[1:]
 		}
 	}
 	if o.action == actionRemove && len(args) > 0 && args[0] == "--volumes" {
@@ -67,18 +80,22 @@ func parse(args []string) (options, error) {
 	if len(args) == 0 {
 		return o, nil
 	}
-	hint := "Run pi-sandbox --help for usage."
-	if o.action == actionRun || o.action == actionSync {
-		if args[0] == "--" {
-			o.piArgs = args[1:]
-			return o, nil
+	if args[0] == "--pi-args" {
+		if o.action != actionRun {
+			return o, fmt.Errorf("%s does not accept Pi arguments.\n%s", o.action, helpHint)
 		}
-		hint = "Put -- before Pi arguments, e.g. pi-sandbox -- --continue."
-	} else if args[0] == "--" {
-		return o, fmt.Errorf("--%s does not accept Pi arguments.\n%s", o.action, hint)
+		if len(args) == 1 {
+			return o, fmt.Errorf("--pi-args requires at least one argument")
+		}
+		o.piArgs = args[1:]
+		return o, nil
 	}
 	if strings.HasPrefix(args[0], "-") {
-		return o, fmt.Errorf("Unknown option: %s\n%s", args[0], hint)
+		return o, fmt.Errorf("Unknown option: %s\n%s", args[0], helpHint)
+	}
+	hint := helpHint
+	if o.action == actionRun {
+		hint = "Put --pi-args before Pi arguments, e.g. pi-sandbox --pi-args --continue.\n" + hint
 	}
 	return o, fmt.Errorf("Unexpected argument: %s\n%s", args[0], hint)
 }
@@ -102,6 +119,10 @@ func Run(args []string) error {
 	}
 	s, err := sandbox.New(o.directory)
 	if err != nil {
+		if o.action == actionRun && !o.syncBeforeLaunch && filepath.Base(o.directory) == o.directory &&
+			errors.Is(err, sandbox.ErrProjectNotFound) {
+			return fmt.Errorf("Unknown command or missing directory: %s\n%s", o.directory, helpHint)
+		}
 		return err
 	}
 	switch o.action {
@@ -112,11 +133,11 @@ func Run(args []string) error {
 		return s.Stop()
 	case actionRemove:
 		return s.Remove(o.volumes)
-	case actionSyncOnly:
+	case actionSync:
 		return s.Sync()
 	case actionShell:
 		return s.Shell()
 	default:
-		return s.Launch(o.action == actionSync, o.piArgs)
+		return s.Launch(o.syncBeforeLaunch, o.piArgs)
 	}
 }

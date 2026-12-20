@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+var ErrProjectNotFound = errors.New("project directory not found")
+
 func New(directory string) (*Sandbox, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -21,6 +23,9 @@ func New(directory string) (*Sandbox, error) {
 		return nil, err
 	}
 	project, err := projectPath(directory, home)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %w", ErrProjectNotFound, err)
+	}
 	if err != nil {
 		return nil, err
 	}

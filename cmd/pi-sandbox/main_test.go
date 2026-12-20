@@ -84,9 +84,9 @@ func TestLifecycle(t *testing.T) {
 		cmd.Dir, cmd.Env = root+"/repo", env
 		return cmd
 	}
-	out, err := launcher("--name").CombinedOutput()
+	out, err := launcher("name").CombinedOutput()
 	if err != nil {
-		t.Fatalf("--name: %v: %s", err, out)
+		t.Fatalf("name: %v: %s", err, out)
 	}
 	name := strings.TrimSpace(string(out))
 	env = append(env, "NAME="+name)
@@ -123,11 +123,12 @@ func TestLifecycle(t *testing.T) {
 	}{
 		{"failed listing", "ls", nil, 42, "ls -q\n"},
 		{"failed probe", "probe", nil, 42, "ls -q\nprobe\n"},
-		{"remove volumes", "", []string{"--rm", "--volumes"}, 0,
+		{"keep volumes", "", []string{"rm"}, 0, "rm " + name + "\n"},
+		{"remove volumes", "", []string{"rm", "--volumes"}, 0,
 			"volume ls -q --sandbox " + name + "\nrm " + name + "\nvolume rm --force first second\n"},
-		{"failed removal", "rm", []string{"--rm", "--volumes"}, 42,
+		{"failed removal", "rm", []string{"rm", "--volumes"}, 42,
 			"volume ls -q --sandbox " + name + "\nrm " + name + "\n"},
-		{"forward arguments", "", []string{"--", "--continue", "two words", "", "--"}, 0,
+		{"forward arguments", "", []string{"--pi-args", "--continue", "two words", "", "--"}, 0,
 			"ls -q\nprobe\nrun\x00--name\x00" + name + "\x00--\x00--continue\x00two words\x00\x00--\x00"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
