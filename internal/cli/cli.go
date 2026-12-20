@@ -12,30 +12,6 @@ import (
 
 const helpHint = "Run pi-sandbox --help for usage."
 
-const usage = `Usage: pi-sandbox [--sync] [DIRECTORY] [-- ARG...]
-       pi-sandbox name [DIRECTORY]
-       pi-sandbox sync [DIRECTORY]
-       pi-sandbox shell [DIRECTORY]
-       pi-sandbox stop [DIRECTORY]
-       pi-sandbox rm [--volumes] [DIRECTORY]
-       pi-sandbox sbx [ARG...]
-       pi-sandbox --version
-       pi-sandbox --help | -h
-DIRECTORY defaults to the current directory.
-Everything after -- goes directly to Pi. Example: pi-sandbox -- --continue
-Use ./stop to launch Pi in a directory named stop.
-Default: create/reuse the directory sandbox and launch Pi.
-name prints the sandbox name without creating it.
-sync reinstalls host Pi and package versions and refreshes configuration without launching Pi.
---sync performs the same sync before launching Pi.
-shell opens Bash in the sandbox.
-stop stops the sandbox without removing it.
-rm keeps volumes. Use rm --volumes to delete them, including sessions.
-sbx runs sbx directly, passing all remaining arguments unchanged.
-Exit Pi in the target sandbox before syncing.
-Set PI_SANDBOX_SYNC_GH=1 to include the host github.com login on sync.
-Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT`
-
 const (
 	actionRun     = "run"
 	actionHelp    = "help"
@@ -48,10 +24,56 @@ const (
 	actionSBX     = "sbx"
 )
 
+const syncHelp = `Exit Pi in the target sandbox before syncing.
+Set PI_SANDBOX_SYNC_GH=1 to include the host github.com login on sync.`
+
+var commands = []struct{ name, syntax, description string }{
+	{actionRun, "[run] [--sync] [DIRECTORY] [-- ARG...]", `Create or reuse the sandbox and launch Pi. Use --sync to refresh Pi first.
+Everything after -- goes directly to Pi. Example: pi-sandbox -- --continue
+` + syncHelp},
+	{actionName, "name [DIRECTORY]", "Print the sandbox name without creating it."},
+	{actionSync, "sync [DIRECTORY]", `Reinstall host Pi and package versions and refresh configuration without launching Pi.
+` + syncHelp},
+	{actionShell, "shell [DIRECTORY]", "Open Bash in the sandbox."},
+	{actionStop, "stop [DIRECTORY]", "Stop the sandbox without removing it."},
+	{actionRemove, "rm [--volumes] [-f | --force] [DIRECTORY]", `Remove the sandbox but keep its volumes by default.
+--volumes also permanently deletes retained volumes, including Pi sessions.
+-f, --force skips all removal prompts and can remove a sandbox in use.`},
+	{actionSBX, "sbx [ARG...]", "Run sbx directly, passing all remaining arguments unchanged."},
+	{actionVersion, "version | --version", "Print the launcher version."},
+	{actionHelp, "help [COMMAND] | --help | -h", "Show general or command-specific help."},
+}
+
+func showHelp(topic string) error {
+	if topic == "" {
+		fmt.Println("Usage:")
+	}
+	for _, cmd := range commands {
+		if topic == "" {
+			summary, _, _ := strings.Cut(cmd.description, "\n")
+			fmt.Printf("  pi-sandbox %s\n      %s\n", cmd.syntax, summary)
+		} else if topic == cmd.name {
+			fmt.Printf("Usage: pi-sandbox %s\n%s\n", cmd.syntax, cmd.description)
+			return nil
+		}
+	}
+	if topic != "" {
+		return fmt.Errorf("Unknown help topic: %s\n%s", topic, helpHint)
+	}
+	fmt.Println(`
+DIRECTORY defaults to the current directory. Use ./stop for a directory named stop.
+Everything after -- goes directly to Pi. Example: pi-sandbox -- --continue
+rm --volumes permanently deletes saved Pi sessions.
+Use pi-sandbox help COMMAND for details.
+Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT, PI_SANDBOX_SYNC_GH`)
+	return nil
+}
+
 type options struct {
 	action, directory string
+	helpTopic         string
 	syncBeforeLaunch  bool
-	volumes           bool
+	volumes, force    bool
 	piArgs            []string
 }
 
@@ -68,19 +90,40 @@ func parse(args []string) (options, error) {
 				o.action = actionVersion
 			}
 			return o, nil
-		case "--sync":
-			o.syncBeforeLaunch, args = true, args[1:]
-		case actionName, actionSync, actionShell, actionStop, actionRemove:
+		case actionRun, actionName, actionSync, actionShell, actionStop, actionRemove, actionHelp, actionVersion:
 			o.action, args = args[0], args[1:]
 		}
 	}
-	if o.action == actionRemove && len(args) > 0 && args[0] == "--volumes" {
-		o.volumes, args = true, args[1:]
+flags:
+	for len(args) > 0 {
+		switch {
+		case o.action == actionRun && args[0] == "--sync" && !o.syncBeforeLaunch:
+			o.syncBeforeLaunch = true
+		case o.action == actionRemove && args[0] == "--volumes" && !o.volumes:
+			o.volumes = true
+		case o.action == actionRemove && (args[0] == "-f" || args[0] == "--force") && !o.force:
+			o.force = true
+		default:
+			break flags
+		}
+		args = args[1:]
 	}
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		o.directory, args = args[0], args[1:]
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") && o.action != actionVersion {
+		if o.action == actionHelp {
+			if len(args) > 1 {
+				return o, fmt.Errorf("Unexpected argument: %s\n%s", args[1], helpHint)
+			}
+			o.helpTopic = args[0]
+		} else {
+			o.directory = args[0]
+		}
+		args = args[1:]
 	}
 	if len(args) == 0 {
+		return o, nil
+	}
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		o.helpTopic, o.action = o.action, actionHelp
 		return o, nil
 	}
 	if args[0] == "--" {
@@ -113,8 +156,7 @@ func Run(args []string) error {
 	}
 	switch o.action {
 	case actionHelp:
-		fmt.Println(usage)
-		return nil
+		return showHelp(o.helpTopic)
 	case actionVersion:
 		version := "dev"
 		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
@@ -138,7 +180,7 @@ func Run(args []string) error {
 	case actionStop:
 		return s.Stop()
 	case actionRemove:
-		return s.Remove(o.volumes)
+		return s.Remove(o.volumes, o.force)
 	case actionSync:
 		return s.Sync()
 	case actionShell:

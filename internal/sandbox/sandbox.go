@@ -81,21 +81,30 @@ func (s *Sandbox) Stop() error {
 	return RunSBX("stop", s.name)
 }
 
-func (s *Sandbox) Remove(volumes bool) error {
+func (s *Sandbox) Remove(volumes, force bool) error {
 	if err := require(sbxCLI); err != nil {
 		return err
 	}
+	rm := []string{"rm"}
+	if force {
+		rm = append(rm, "--force")
+	}
+	removeSandbox := append(rm, s.name)
 	if !volumes {
-		return execSBX("rm", s.name)
+		return execSBX(removeSandbox...)
 	}
 	list, err := output("volume", "ls", "-q", "--sandbox", s.name)
 	if err != nil {
 		return err
 	}
-	if err := sbx("rm", s.name).Run(); err != nil || list == "" {
+	if err := sbx(removeSandbox...).Run(); err != nil || list == "" {
 		return err
 	}
-	return execSBX(append([]string{"volume", "rm", "--force"}, strings.Split(list, "\n")...)...)
+	if !force {
+		fmt.Fprintln(os.Stderr, "Deleting retained volumes permanently removes saved Pi sessions.")
+	}
+	removeVolumes := append([]string{"volume"}, rm...)
+	return execSBX(append(removeVolumes, strings.Split(list, "\n")...)...)
 }
 
 func readableFile(path string) error {

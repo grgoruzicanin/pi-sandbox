@@ -15,7 +15,7 @@ Build the launcher with **Go 1.22 or later**. The binary embeds the guest script
 
 The launcher supports Linux, macOS, and Windows hosts. The sandbox itself is always Linux. Running it requires an OS, architecture, and virtualization setup supported by [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/); building and running the default tests do not require a sandbox.
 
-- `--help`, `--version`, and `name` need only the binary. All other actions require [Docker Sandboxes (`sbx`)](https://docs.docker.com/sandboxes-cli/install/) with retained local kit volumes.
+- Launcher help, `version` (`--version`), and `name` need only the binary. All other actions require [Docker Sandboxes (`sbx`)](https://docs.docker.com/sandboxes-cli/install/) with retained local kit volumes.
 - Launching Pi, opening a shell, or syncing also requires Git.
 - First launch and sync require Pi (managed or on `PATH`) on the host. The sandbox needs access to `pi.dev`, npm, and any Git package remotes.
 
@@ -77,20 +77,22 @@ pi-sandbox --sync                  # Refresh the setup and launch Pi
 ## Commands
 
 ```text
-pi-sandbox [--sync] [DIRECTORY] [-- ARG...]
+pi-sandbox [run] [--sync] [DIRECTORY] [-- ARG...]
 pi-sandbox name [DIRECTORY]
 pi-sandbox sync [DIRECTORY]
 pi-sandbox shell [DIRECTORY]
 pi-sandbox stop [DIRECTORY]
-pi-sandbox rm [--volumes] [DIRECTORY]
+pi-sandbox rm [--volumes] [-f | --force] [DIRECTORY]
 pi-sandbox sbx [ARG...]
+pi-sandbox help [COMMAND]
+pi-sandbox version
 ```
 
 `DIRECTORY` defaults to the current directory. For Git projects, use a repository root that contains its Git metadata. The launcher rejects your home directory and its ancestors.
 
 | Command | Action |
 | --- | --- |
-| `pi-sandbox` | Create or reuse the sandbox and launch Pi. |
+| `pi-sandbox`, `pi-sandbox run` | Create or reuse the sandbox and launch Pi. |
 | `pi-sandbox name` | Print the sandbox name without creating it. |
 | `pi-sandbox --sync` | Replace the sandbox’s Pi setup from the host, preserve sandbox sessions, and launch Pi. |
 | `pi-sandbox sync` | Do the same sync without launching Pi. Create the sandbox if needed. |
@@ -99,10 +101,12 @@ pi-sandbox sbx [ARG...]
 | `pi-sandbox rm` | Remove the sandbox and keep its volumes, including Pi sessions. |
 | `pi-sandbox rm --volumes` | Remove the sandbox and permanently delete all its volumes, including Pi sessions. |
 | `pi-sandbox sbx` | Run `sbx` directly, passing all remaining arguments unchanged. |
-| `pi-sandbox -h`, `pi-sandbox --help` | Show help. |
-| `pi-sandbox --version` | Print the launcher version. Use `pi-sandbox -- --version` for Pi itself. |
+| `pi-sandbox help`, `pi-sandbox -h`, `pi-sandbox --help` | Show help. Use `pi-sandbox help rm` or `pi-sandbox rm -h` for command help. |
+| `pi-sandbox version`, `pi-sandbox --version` | Print the launcher version. Use `pi-sandbox sbx version` for Docker Sandboxes or `pi-sandbox -- --version` for Pi. |
 
-When launching Pi, put `--` after any launcher options and directory. Everything that follows goes directly to Pi, for example `pi-sandbox --sync ./project -- -c` or `pi-sandbox -- "fix the tests"`.
+`rm --volumes` asks for separate confirmation before deleting retained volumes. If you decline that prompt, the sandbox has already been removed but the volumes remain. Add `-f` or `--force` to skip all removal prompts and allow removal of a sandbox in use. **Force alone does not delete retained volumes.**
+
+When launching Pi, put `--` after any launcher options and directory. Everything that follows goes directly to Pi. For example, `pi-sandbox --sync ./project -- -c` and `pi-sandbox run --sync ./project -- -c` are equivalent.
 
 If a directory name matches a subcommand or starts with `-`, prefix it with `./`. For example, `pi-sandbox stop` stops the current sandbox, while `pi-sandbox ./stop` launches Pi in the `stop` directory.
 

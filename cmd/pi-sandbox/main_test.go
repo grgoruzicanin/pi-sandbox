@@ -49,6 +49,8 @@ func main() {
     if os.Getenv("FAIL") == "ls" { os.Exit(42) }
     fmt.Println(os.Getenv("NAME"))
   case "volume":
+    if os.Getenv("FAIL") == "volume "+args[1] { os.Exit(42) }
+    if os.Getenv("FAIL") == "empty" { return }
     if args[1] == "ls" { fmt.Print("first\nsecond\n") }
   case "rm":
     if os.Getenv("FAIL") == "rm" { os.Exit(42) }
@@ -95,6 +97,35 @@ func TestLifecycle(t *testing.T) {
 	}
 	name := strings.TrimSpace(string(out))
 	env = append(env, "NAME="+name)
+
+	t.Run("local commands bypass project setup and sbx", func(t *testing.T) {
+		write("calls", "")
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"help"}, "Usage:"},
+			{[]string{"help", "sync"}, "Usage: pi-sandbox sync"},
+			{[]string{"sync", "--help"}, "Usage: pi-sandbox sync"},
+			{[]string{"shell", "-h"}, "Usage: pi-sandbox shell"},
+			{[]string{"rm", "--volumes", "--force", "-h"}, "Pi sessions"},
+			{[]string{"help", "sbx"}, "Usage: pi-sandbox sbx"},
+			{[]string{"version"}, "pi-sandbox "},
+			{[]string{"--version"}, "pi-sandbox "},
+		} {
+			cmd := launcher(tc.args...)
+			cmd.Dir = filepath.Join(root, "home")
+			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), tc.want) {
+				t.Errorf("%q: %v: %s", tc.args, err, out)
+			}
+		}
+		if out, err := launcher("help", "unknown").CombinedOutput(); err == nil || !strings.Contains(string(out), "Unknown help topic") {
+			t.Errorf("unknown topic: %v: %s", err, out)
+		}
+		if got, err := os.ReadFile(root + "/calls"); err != nil || len(got) != 0 {
+			t.Errorf("unexpected sbx calls: %q, %v", got, err)
+		}
+	})
 
 	t.Run("Git boundaries", func(t *testing.T) {
 		git := func(args ...string) {
@@ -146,12 +177,23 @@ func TestLifecycle(t *testing.T) {
 		{"failed listing", "ls", nil, 42, "ls -q\n"},
 		{"failed probe", "probe", nil, 42, "ls -q\nprobe\n"},
 		{"keep volumes", "", []string{"rm"}, 0, "rm " + name + "\n"},
+		{"force keeps volumes", "", []string{"rm", "-f"}, 0, "rm --force " + name + "\n"},
 		{"remove volumes", "", []string{"rm", "--volumes"}, 0,
-			"volume ls -q --sandbox " + name + "\nrm " + name + "\nvolume rm --force first second\n"},
+			"volume ls -q --sandbox " + name + "\nrm " + name + "\nvolume rm first second\n"},
+		{"force both removals", "", []string{"rm", "--volumes", "--force"}, 0,
+			"volume ls -q --sandbox " + name + "\nrm --force " + name + "\nvolume rm --force first second\n"},
+		{"failed volume listing", "volume ls", []string{"rm", "--volumes"}, 42,
+			"volume ls -q --sandbox " + name + "\n"},
+		{"no volumes", "empty", []string{"rm", "--volumes"}, 0,
+			"volume ls -q --sandbox " + name + "\nrm " + name + "\n"},
 		{"failed removal", "rm", []string{"rm", "--volumes"}, 42,
 			"volume ls -q --sandbox " + name + "\nrm " + name + "\n"},
+		{"failed volume removal", "volume rm", []string{"rm", "--volumes"}, 42,
+			"volume ls -q --sandbox " + name + "\nrm " + name + "\nvolume rm first second\n"},
 		{"forward arguments", "", []string{"--", "--continue", "two words", "", "--"}, 0,
 			"ls -q\nprobe\nrun\x00--name\x00" + name + "\x00--\x00--continue\x00two words\x00\x00--\x00"},
+		{"forward Pi help", "", []string{"run", "--", "--help"}, 0,
+			"ls -q\nprobe\nrun\x00--name\x00" + name + "\x00--\x00--help\x00"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			write("calls", "")

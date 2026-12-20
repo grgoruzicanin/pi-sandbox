@@ -61,6 +61,12 @@ func TestParse(t *testing.T) {
 		want options
 	}{
 		{nil, options{action: "run", directory: "."}},
+		{[]string{"run"}, options{action: "run", directory: "."}},
+		{[]string{"run", "./project"}, options{action: "run", directory: "./project"}},
+		{[]string{"run", "--sync", "./project", "--", "--continue"}, options{action: "run", directory: "./project", syncBeforeLaunch: true, piArgs: []string{"--continue"}}},
+		{[]string{"./run"}, options{action: "run", directory: "./run"}},
+		{[]string{"version"}, options{action: "version", directory: "."}},
+		{[]string{"help", "--help"}, options{action: "help", directory: ".", helpTopic: "help"}},
 		{[]string{"--version"}, options{action: "version", directory: "."}},
 		{[]string{"--", "--version"}, options{action: "run", directory: ".", piArgs: []string{"--version"}}},
 		{[]string{"--", "--continue"}, options{action: "run", directory: ".", piArgs: []string{"--continue"}}},
@@ -74,6 +80,7 @@ func TestParse(t *testing.T) {
 		{[]string{"./stop"}, options{action: "run", directory: "./stop"}},
 		{[]string{"rm"}, options{action: "rm", directory: "."}},
 		{[]string{"rm", "--volumes", "repo"}, options{action: "rm", directory: "repo", volumes: true}},
+		{[]string{"rm", "-f", "--volumes", "repo"}, options{action: "rm", directory: "repo", volumes: true, force: true}},
 	} {
 		got, err := parse(tc.args)
 		if err != nil || !reflect.DeepEqual(got, tc.want) {
@@ -86,6 +93,9 @@ func TestParse(t *testing.T) {
 		{"sync", "--", "x"}, {"rm", ".", "--volumes"}, {"--volumes"},
 		{"--"},
 		{"stop", "--volumes"}, {"name", "--sync"},
+		{"run", "--force"}, {"stop", "-f"}, {"rm", "--force", "-f"},
+		{"version", "repo"}, {"help", "rm", "extra"},
+		{"help", "rm", "--help"}, {"help", "unknown", "-h"},
 		{"--name"}, {"--sync-only"}, {"--shell"}, {"--stop"}, {"--rm"},
 	} {
 		if _, err := parse(args); err == nil {
