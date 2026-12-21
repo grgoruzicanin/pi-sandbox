@@ -1,14 +1,19 @@
 # Portable paths relative to the host Pi agent directory. ! means required.
 # Including settings.json also installs configured npm and Git packages.
 
-# Configuration and credentials
-auth.json
+# Configuration
 settings.json
-models.json
 models-store.json
 keybindings.json
-mcp.json
-mcp-auth.json
+
+# Credentials, custom providers, MCP configuration, and project trust are opt-in.
+# models.json and mcp.json may contain inline secrets and host-specific commands.
+# Uncomment only the files you trust the sandbox to access.
+#auth.json
+#models.json
+#mcp.json
+#mcp-auth.json
+#trust.json
 
 # Instructions
 AGENTS.override.md

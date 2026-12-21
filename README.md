@@ -4,8 +4,7 @@ Run Pi in a reusable Linux Docker sandbox for each project directory.
 
 > [!WARNING]
 > The sandbox mounts your project directory read-write, so edits affect your host files.
-> By default, the sandbox receives copies of your saved Pi and MCP credentials,
-> and the bundled kit allows outbound TCP connections to any host and port.
+> The bundled kit allows outbound TCP connections to any host and port.
 > Only use this setup with projects and extensions you trust. Before launching,
 > review [Sync configuration](#sync-configuration) and [Network access](#network-access).
 
@@ -80,6 +79,8 @@ pi-sandbox sync                    # Refresh the sandbox’s Pi setup without la
 pi-sandbox --sync                  # Refresh the setup and launch Pi
 ```
 
+The bundled kit doesn’t copy your saved Pi credentials by default. You may need to sign in inside the sandbox on first launch and after each [sync](#sync-configuration).
+
 ## Commands
 
 ```text
@@ -123,14 +124,20 @@ First launch and sync install the host's exact Pi version in the sandbox, includ
 Configure two files beside `kit.yaml`:
 
 - `pi-agent-dir.txt` — host Pi directory (default: `PI_CODING_AGENT_DIR` or `~/.pi/agent`). Use an absolute host path (including a drive or UNC path on Windows) or `~/…`.
-- [`sync-paths.txt`](pi-sandbox-kit/sync-paths.txt) — files to copy, including **saved Pi and MCP credentials** by default. Host sessions and project trust decisions stay on the host.
+- [`sync-paths.txt`](pi-sandbox-kit/sync-paths.txt) — files to copy. Host sessions and project trust decisions stay on the host by default.
 
 Add or comment out paths relative to the Pi directory:
 
 ```text
 my-plugin/settings.json
-# mcp-auth.json
+#auth.json
+#models.json
+#mcp.json
+#mcp-auth.json
+#trust.json
 ```
+
+The bundled kit excludes `auth.json` (Pi credentials), `models.json` (custom model providers), `mcp.json` (user-level MCP server configuration), `mcp-auth.json` (MCP credentials), and `trust.json` (saved project trust decisions) by default. To sync a file, remove its leading `#`. Review `models.json` and `mcp.json` for inline secrets and host-specific commands before enabling them.
 
 Use one path per line without a trailing slash. Prefix required paths with `!`. `{version}` expands to the host Pi version. The top-level `bin`, `install`, `npm`, and `git` directories are reserved for the sandbox.
 
@@ -140,7 +147,9 @@ Sync excludes `node_modules`, `.git`, `*.node`, `*.so`, `*.dylib`, `*.dll`, and 
 
 For local extensions, declare runtime dependencies in `extensions/package.json` (shared) or `extensions/<name>/package.json`. The sandbox runs `npm ci` with a `package-lock.json` or `npm-shrinkwrap.json`, otherwise `npm install` without creating a lockfile. It skips dev dependencies and lifecycle scripts, so dependencies that require install scripts may need additional setup.
 
-Review `mcp.json` for inline secrets even if you exclude `mcp-auth.json`. Close Pi on the host and in the sandbox, then run `pi-sandbox sync` to apply changes.
+Close Pi on the host and in the sandbox, then run `pi-sandbox sync` to apply changes.
+
+Sync replaces the sandbox’s Pi agent directory, including any credentials you saved there. With the default kit, you may need to sign in again after each sync.
 
 Sync rejects overlapping runs and restores the previous installation if replacement fails. If rollback fails, sync prints the recovery directory.
 

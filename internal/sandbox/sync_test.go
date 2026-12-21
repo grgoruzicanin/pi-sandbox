@@ -25,6 +25,22 @@ func write(t *testing.T, path, data string) {
 	}
 }
 
+func TestBundledManifestExcludesSensitiveFiles(t *testing.T) {
+	agent := t.TempDir()
+	for _, name := range []string{"settings.json", "auth.json", "models.json", "mcp.json", "mcp-auth.json", "trust.json"} {
+		write(t, filepath.Join(agent, name), "{}")
+	}
+
+	manifest := filepath.Join("..", "..", "pi-sandbox-kit", "sync-paths.txt")
+	plan, err := syncPaths(agent, manifest, "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.paths) != 1 || plan.paths[0] != "settings.json" {
+		t.Fatalf("bundled manifest selected %q, want only settings.json", plan.paths)
+	}
+}
+
 func TestArchive(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "config", "settings.json"), "secret")
