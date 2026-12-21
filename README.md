@@ -139,6 +139,8 @@ my-plugin/settings.json
 
 The bundled kit excludes `auth.json` (Pi credentials), `models.json` (custom model providers), `mcp.json` (user-level MCP server configuration), `mcp-auth.json` (MCP credentials), and `trust.json` (saved project trust decisions) by default. To sync a file, remove its leading `#`. Review `models.json` and `mcp.json` for inline secrets and host-specific commands before enabling them.
 
+**OAuth credentials:** Leave `auth.json` and `mcp-auth.json` excluded and sign in separately in the sandbox. If you sync these files, the host and sandbox can share the same OAuth refresh token. When a provider rotates that token during a refresh, the other environment’s copy can become invalid, requiring you to sign in again. This risk does not apply to static API keys.
+
 Use one path per line without a trailing slash. Prefix required paths with `!`. `{version}` expands to the host Pi version. The top-level `bin`, `install`, `npm`, and `git` directories are reserved for the sandbox.
 
 Sync manifest paths use `/` separators on every platform, including Windows. Host symlinks are preserved, not converted to guest paths; absolute links must make sense inside the Linux sandbox.

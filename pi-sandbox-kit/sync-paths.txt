@@ -7,6 +7,8 @@ models-store.json
 keybindings.json
 
 # Credentials, custom providers, MCP configuration, and project trust are opt-in.
+# If you sync auth.json or mcp-auth.json, OAuth refresh token rotation can
+# invalidate the other environment's copy. Sign in separately instead.
 # models.json and mcp.json may contain inline secrets and host-specific commands.
 # Uncomment only the files you trust the sandbox to access.
 #auth.json
