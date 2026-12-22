@@ -12,7 +12,6 @@ import (
 
 type Sandbox struct {
 	name, project, home, kit string
-	agent, version           string
 	syncGH                   bool
 }
 
@@ -91,17 +90,18 @@ func (s *Sandbox) Remove(volumes, force bool) error {
 	}
 	removeSandbox := append(rm, s.name)
 	if !volumes {
+		fmt.Fprintln(os.Stderr, "Retained volumes keep Pi credentials, configuration, packages and sessions.")
 		return execSBX(removeSandbox...)
 	}
 	list, err := output("volume", "ls", "-q", "--sandbox", s.name)
 	if err != nil {
 		return err
 	}
+	if !force {
+		fmt.Fprintln(os.Stderr, "Deleting volumes permanently removes Pi credentials, configuration, packages and sessions.")
+	}
 	if err := sbx(removeSandbox...).Run(); err != nil || list == "" {
 		return err
-	}
-	if !force {
-		fmt.Fprintln(os.Stderr, "Deleting retained volumes permanently removes saved Pi sessions.")
 	}
 	removeVolumes := append([]string{"volume"}, rm...)
 	return execSBX(append(removeVolumes, strings.Split(list, "\n")...)...)
@@ -129,9 +129,6 @@ func (s *Sandbox) checkLaunch() error {
 	if err := require(gitCLI); err != nil {
 		return err
 	}
-	if err := readableFile(filepath.Join(s.kit, "sync-paths.txt")); err != nil {
-		return err
-	}
 	// Non-repositories are allowed. Never widen a mount to reach Git metadata.
 	if out, err := exec.Command(gitCLI, "-C", s.project, "rev-parse", "--absolute-git-dir").Output(); err == nil {
 		dir := filepath.Clean(filepath.FromSlash(strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r")))
@@ -143,6 +140,11 @@ func (s *Sandbox) checkLaunch() error {
 }
 
 func (s *Sandbox) create() error {
+	if s.syncGH {
+		if err := require(ghCLI); err != nil {
+			return err
+		}
+	}
 	if err := readableFile(filepath.Join(s.kit, "kit.yaml")); err != nil {
 		return err
 	}
@@ -156,13 +158,10 @@ func (s *Sandbox) create() error {
 //go:embed guest/status.sh
 var statusScript string
 
+//go:embed guest/install.sh
+var installScript string
+
 func (s Sandbox) prepare(forceSync bool) error {
-	// Resolve before any Join cleans ".."; keep the result local to this launch.
-	kit, err := resolve(s.kit)
-	if err != nil {
-		return err
-	}
-	s.kit = kit
 	if err := s.checkLaunch(); err != nil {
 		return err
 	}
@@ -171,42 +170,55 @@ func (s Sandbox) prepare(forceSync bool) error {
 		return err
 	}
 	exists := slices.Contains(strings.Split(list, "\n"), s.name)
-	if exists && !forceSync {
-		// A failed probe must never trigger replacement.
-		status, err := output("exec", s.name, bashCLI, "-c", statusScript, bashCLI, guestHome)
+	if !exists || forceSync {
+		// Resolve before any Join cleans ".."; keep the result local to this launch.
+		s.kit, err = resolve(s.kit)
 		if err != nil {
 			return err
 		}
-		switch status {
-		case "installed":
-			return nil
-		case "missing":
-		default:
-			return fmt.Errorf("Unexpected Pi installation status from sandbox: %s", s.name)
-		}
 	}
-	if s.syncGH {
-		if err := require(ghCLI); err != nil {
-			return err
-		}
-	}
-	s.agent, err = s.agentDir()
-	if err != nil {
-		return err
-	}
-	s.version, err = hostVersion(s.agent)
-	if err != nil {
-		return err
+	if forceSync {
+		return s.syncPi(exists)
 	}
 	if !exists {
 		if err := s.create(); err != nil {
 			return err
 		}
 	}
-	return s.syncPi()
+	// A new sandbox may have reattached a complete installation.
+	status, err := output("exec", s.name, bashCLI, "-c", statusScript, bashCLI, guestHome)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case "installed":
+		if exists {
+			return nil
+		}
+	case "missing", "installed-github-pending":
+	case "damaged":
+		return fmt.Errorf("Pi installation is damaged or incomplete. Inspect ~/.pi and any .pi-seed.* recovery directories with 'sbx exec -it %s bash' before repairing it.", s.name)
+	default:
+		return fmt.Errorf("Unexpected Pi installation status from sandbox: %s", s.name)
+	}
+	if s.syncGH {
+		if err := s.syncGitHub(); err != nil {
+			return err
+		}
+	}
+	if status == "missing" {
+		return sbx("exec", s.name, bashCLI, "-c", installScript, bashCLI, guestHome).Run()
+	}
+	return nil
 }
 
 func (s *Sandbox) syncGitHub() error {
+	if err := sbx("exec", s.name, bashCLI, "-c", statusScript, bashCLI, guestHome, "--begin-github").Run(); err != nil {
+		return err
+	}
+	if err := require(ghCLI); err != nil {
+		return err
+	}
 	check := sbx("exec", s.name, ghCLI, "--version")
 	check.Stdout = nil
 	if err := check.Run(); err != nil {
@@ -219,5 +231,8 @@ func (s *Sandbox) syncGitHub() error {
 	if err := sbx("exec", s.name, ghCLI, "api", "user", "--silent").Run(); err != nil {
 		return err
 	}
-	return sbx("exec", s.name, ghCLI, "auth", "setup-git", "--hostname", "github.com").Run()
+	if err := sbx("exec", s.name, ghCLI, "auth", "setup-git", "--hostname", "github.com").Run(); err != nil {
+		return err
+	}
+	return sbx("exec", s.name, bashCLI, "-c", statusScript, bashCLI, guestHome, "--finish-github").Run()
 }

@@ -3,13 +3,13 @@ package sandbox
 import (
 	"archive/tar"
 	"bufio"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -66,6 +66,9 @@ func hostVersion(agent string) (string, error) {
 	if os.IsNotExist(err) {
 		// Global npm installations have no managed version file.
 		cmd := piVersionCommand()
+		if errors.Is(cmd.Err, exec.ErrNotFound) {
+			return "", errors.New("Host Pi installation not found.\nSynchronization requires Pi to be installed on the host.\nRun 'pi-sandbox' to use a standalone Pi installation instead.")
+		}
 		cmd.Dir = agent
 		if _, statErr := os.Stat(agent); os.IsNotExist(statErr) {
 			// Stay outside the project even on a first launch.
@@ -275,19 +278,24 @@ func (p *syncPlan) writeArchive(w io.Writer, agent string) error {
 	return nil
 }
 
-//go:embed guest/sync.sh
-var syncScript string
-
-func (s *Sandbox) syncPi() error {
-	if err := sbx("exec", s.name, bashCLI, "-c", syncScript, bashCLI, guestHome, "--check-idle").Run(); err != nil {
+func (s *Sandbox) syncPi(exists bool) error {
+	manifest := filepath.Join(s.kit, "sync-paths.txt")
+	if err := readableFile(manifest); err != nil {
 		return err
 	}
-	plan, err := syncPaths(s.agent, filepath.Join(s.kit, "sync-paths.txt"), s.version)
+	agent, err := s.agentDir()
 	if err != nil {
 		return err
 	}
-	paths := plan.paths
-	packages, err := packagePins(s.agent, paths)
+	version, err := hostVersion(agent)
+	if err != nil {
+		return err
+	}
+	plan, err := syncPaths(agent, manifest, version)
+	if err != nil {
+		return err
+	}
+	packages, err := packagePins(agent, plan.paths)
 	if err != nil {
 		return err
 	}
@@ -298,7 +306,7 @@ func (s *Sandbox) syncPi() error {
 		return err
 	}
 	defer cleanup()
-	if err := plan.writeArchive(archive, s.agent); err != nil {
+	if err := plan.writeArchive(archive, agent); err != nil {
 		return err
 	}
 	if err := plan.verifyArchive(io.NewSectionReader(archive, 0, math.MaxInt64)); err != nil {
@@ -307,13 +315,21 @@ func (s *Sandbox) syncPi() error {
 	if _, err := archive.Seek(0, 0); err != nil {
 		return err
 	}
+	if !exists {
+		if err := s.create(); err != nil {
+			return err
+		}
+	}
+	if err := sbx("exec", s.name, bashCLI, "-c", installScript, bashCLI, guestHome, "--check-idle").Run(); err != nil {
+		return err
+	}
 	// The guest may need GitHub HTTPS credentials to fetch private packages.
 	if s.syncGH {
 		if err := s.syncGitHub(); err != nil {
 			return err
 		}
 	}
-	args := []string{"exec", "-i", s.name, bashCLI, "-c", syncScript, bashCLI, guestHome, s.version}
+	args := []string{"exec", "-i", s.name, bashCLI, "-c", installScript, bashCLI, guestHome, version}
 	install := sbx(append(args, packages...)...)
 	install.Stdin = archive
 	return install.Run()

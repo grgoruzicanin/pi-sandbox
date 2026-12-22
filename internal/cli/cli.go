@@ -24,20 +24,24 @@ const (
 	actionSBX     = "sbx"
 )
 
-const syncHelp = `Exit Pi in the target sandbox before syncing.
-Set PI_SANDBOX_SYNC_GH=1 to include the host github.com login on sync.`
+const syncHelp = `Sync replaces the sandbox's Pi installation, configuration, packages and saved
+credentials with the selected host setup. Pi may be upgraded or downgraded.
+Sessions are preserved. Exit Pi before syncing.
+Set PI_SANDBOX_SYNC_GH=1 to provision GitHub access on creation or sync.`
 
 var commands = []struct{ name, syntax, description string }{
-	{actionRun, "[run] [--sync] [DIRECTORY] [-- ARG...]", `Create or reuse the sandbox and launch Pi. Use --sync to refresh Pi first.
+	{actionRun, "[run] [--sync] [DIRECTORY] [-- ARG...]", `Launch Pi. First use installs the latest stable Pi in the sandbox.
+No host Pi required unless you use --sync to import the host setup first.
 Everything after -- goes directly to Pi. Example: pi-sandbox -- --continue
 ` + syncHelp},
 	{actionName, "name [DIRECTORY]", "Print the sandbox name without creating it."},
-	{actionSync, "sync [DIRECTORY]", `Reinstall host Pi and package versions and refresh configuration without launching Pi.
+	{actionSync, "sync [DIRECTORY]", `Replace the sandbox setup from host Pi without launching it.
 ` + syncHelp},
-	{actionShell, "shell [DIRECTORY]", "Open Bash in the sandbox."},
+	{actionShell, "shell [DIRECTORY]", "Open Bash in the sandbox, installing Pi on first use."},
 	{actionStop, "stop [DIRECTORY]", "Stop the sandbox without removing it."},
 	{actionRemove, "rm [--volumes] [-f | --force] [DIRECTORY]", `Remove the sandbox but keep its volumes by default.
---volumes also permanently deletes retained volumes, including Pi sessions.
+Volumes retain credentials, configuration, packages and Pi sessions.
+--volumes permanently deletes all of them.
 -f, --force skips all removal prompts and can remove a sandbox in use.`},
 	{actionSBX, "sbx [ARG...]", "Run sbx directly, passing all remaining arguments unchanged."},
 	{actionVersion, "version | --version", "Print the launcher version."},
@@ -63,7 +67,8 @@ func showHelp(topic string) error {
 	fmt.Println(`
 DIRECTORY defaults to the current directory. Use ./stop for a directory named stop.
 Everything after -- goes directly to Pi. Example: pi-sandbox -- --continue
-rm --volumes permanently deletes saved Pi sessions.
+` + syncHelp + `
+rm retains sensitive data. rm --volumes permanently deletes all Pi state and sessions.
 Use pi-sandbox help COMMAND for details.
 Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT, PI_SANDBOX_SYNC_GH`)
 	return nil

@@ -204,14 +204,14 @@ func TestGitPins(t *testing.T) {
 const fakeSBX = `#!/usr/bin/env bash
 set -eu
 case "$1" in
-  ls) [[ ! -e "$GUEST" ]] || echo test ;;
-  create) mkdir "$GUEST" ;;
+  ls) [[ ! -e "$GUEST" || ${RECREATE:-} ]] || echo test ;;
+  create) mkdir -p "$GUEST" ;;
   secret) [[ $2 == set && $3 == github ]] && touch "$GUEST/secret" ;;
   exec)
     if [[ $3 == gh ]]; then
       case "$4" in
         --version) exit 0 ;;
-        api) test -f "$GUEST/secret"; exit 0 ;;
+        api) test -f "$GUEST/secret"; exit "${GH_API_STATUS:-0}" ;;
         auth) [[ $5 == setup-git ]]; touch "$GUEST/git-ready"; exit 0 ;;
       esac
     fi
@@ -221,7 +221,7 @@ case "$1" in
       touch "$GUEST/received"
     fi
     [[ $1 == test && $2 == bash && $3 == -c && $6 == /home/agent/.pi ]] || exit 99
-    exec bash -c "$4" bash "$GUEST" "${@:7}" ;;
+    HOME="$GUEST" exec bash -c "$4" bash "$GUEST" "${@:7}" ;;
   *) exit 98 ;;
 esac
 `
@@ -297,7 +297,7 @@ chmod +x node_modules/.bin/pi
 			t.Setenv("BAD_METADATA", tc.metadata)
 			t.Setenv("MISSING_PACKAGE", tc.missing)
 			write(t, guest+"/agent/previous", "keep")
-			args := append([]string{"-c", syncScript, "bash", guest, "1.0.0"}, tc.sources...)
+			args := append([]string{"-c", installScript, "bash", guest, "1.0.0"}, tc.sources...)
 			cmd := exec.Command("bash", args...)
 			cmd.Stdin = bytes.NewReader(archive.Bytes())
 			output, err := cmd.CombinedOutput()
@@ -345,9 +345,18 @@ func TestPrepare(t *testing.T) {
 	t.Setenv("PATH", root+"/bin:"+os.Getenv("PATH"))
 	write(t, root+"/bin/sbx", fakeSBX)
 	write(t, root+"/bin/pgrep", "#!/bin/sh\nexit \"$PGREP_STATUS\"\n")
-	write(t, root+"/bin/curl", "#!/bin/sh\nexit 0\n")
+	write(t, root+"/bin/curl", `#!/bin/bash
+set -eu
+if [[ $4 == https://pi.dev/api/installer/releases/latest ]]; then
+  printf '{"version":"%s"}\n' "${LATEST:-1.10.0}" > "$6"
+fi
+`)
 	write(t, root+"/bin/node", `#!/bin/bash
 set -eu
+if [[ ${3:-} == */latest.json && -z ${REAL_NODE:-} ]]; then
+  echo "${LATEST:-1.10.0}"
+  exit
+fi
 if [[ ${1:-} != -e ]]; then
   exec "$REAL_NODE" "$@"
 fi
@@ -377,6 +386,8 @@ EOF
 chmod +x node_modules/.bin/pi
 `)
 	t.Setenv("PGREP_STATUS", "1")
+	t.Setenv("LATEST", "1.10.0")
+	t.Setenv("REAL_NODE", node)
 	write(t, s.kit+"/kit.yaml", "")
 	write(t, s.kit+"/pi-agent-dir.txt", "~/custom agent\n")
 	write(t, s.kit+"/sync-paths.txt", "settings.json\nextensions\n")
@@ -405,11 +416,145 @@ chmod +x node_modules/.bin/pi
 			}
 		}
 	}
+	t.Run("failed standalone install can retry", func(t *testing.T) {
+		target := root + "/retry"
+		t.Setenv("GUEST", target)
+		t.Setenv("LATEST", "1.10.0-beta.1")
+		if err := s.prepare(false); err == nil {
+			t.Fatal("accepted prerelease")
+		}
+		t.Setenv("LATEST", "1.10.0")
+		t.Setenv("FAIL_VERIFY", "yes")
+		if err := s.prepare(false); err == nil {
+			t.Fatal("ignored verification failure")
+		}
+		t.Setenv("FAIL_VERIFY", "")
+		if err := s.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(target + "/agent/install/current-version"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.prepare(false); err == nil || !strings.Contains(err.Error(), "damaged") {
+			t.Fatalf("expected broken wrapper error: %v", err)
+		}
+		if err := os.RemoveAll(target + "/agent/install"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.prepare(false); err == nil || !strings.Contains(err.Error(), "damaged") {
+			t.Fatalf("expected missing install directory error: %v", err)
+		}
+	})
+	t.Run("retry GitHub provisioning after recreation", func(t *testing.T) {
+		target := root + "/github-retry"
+		t.Setenv("GUEST", target)
+		if err := s.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+		local := s
+		local.syncGH = true
+		write(t, root+"/bin/gh", "#!/bin/sh\nexit 1\n")
+		t.Setenv("RECREATE", "1")
+		t.Setenv("GH_API_STATUS", "42")
+		var exit *exec.ExitError
+		if err := local.prepare(false); !errors.As(err, &exit) || exit.ExitCode() != 42 {
+			t.Fatalf("expected GitHub API failure: %v", err)
+		}
+		t.Setenv("RECREATE", "")
+		if err := s.prepare(false); err != nil {
+			t.Fatalf("launch without opt-in retried GitHub setup: %v", err)
+		}
+		t.Setenv("GH_API_STATUS", "0")
+		if err := local.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(target + "/git-ready"); err != nil {
+			t.Fatalf("retry skipped GitHub setup: %v", err)
+		}
+		t.Setenv("GH_API_STATUS", "42")
+		if err := local.prepare(false); err != nil {
+			t.Fatalf("ordinary launch repeated GitHub setup: %v", err)
+		}
+	})
+	t.Run("standalone then sync then reuse", func(t *testing.T) {
+		target := root + "/standalone"
+		t.Setenv("GUEST", target)
+		t.Setenv("PI_CODING_AGENT_DIR", "invalid-relative-path")
+		local := s
+		local.kit = root + "/standalone-kit"
+		write(t, local.kit+"/kit.yaml", "")
+		write(t, root+"/bin/pi", "#!/bin/sh\ntouch \"$GUEST/host-probed\"\nexit 99\n")
+		if err := local.prepare(true); err == nil || !strings.Contains(err.Error(), "sync-paths.txt") {
+			t.Fatalf("expected manifest error: %v", err)
+		}
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatal("created sandbox on failed sync")
+		}
+		if err := local.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+		check := func(path, want string) {
+			t.Helper()
+			if got, err := os.ReadFile(target + "/" + path); err != nil || string(got) != want {
+				t.Fatalf("%s: got %q, %v; want %q", path, got, err, want)
+			}
+		}
+		check("agent/install/current-version", "1.10.0\n")
+		write(t, target+"/agent/auth.json", "private")
+		// Simulate a stale "missing" probe reaching the installer after another launch.
+		if err := exec.Command("bash", "-c", installScript, "bash", target).Run(); err == nil {
+			t.Fatal("fresh installer replaced an existing installation")
+		}
+		write(t, local.kit+"/pi-agent-dir.txt", "broken\nconfig\n")
+		write(t, local.kit+"/sync-paths.txt", "../invalid\n")
+		t.Setenv("RECREATE", "1")
+		local.syncGH = true
+		write(t, root+"/bin/gh", "#!/bin/sh\nexit 1\n")
+		if err := local.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+		check("git-ready", "")
+		check("agent/auth.json", "private")
+		t.Setenv("RECREATE", "")
+		local.syncGH = false
+		write(t, local.kit+"/pi-agent-dir.txt", "~/later\n")
+		write(t, local.kit+"/sync-paths.txt", "settings.json\n")
+		write(t, s.home+"/later/install/current-version", "1.8.0")
+		if err := local.prepare(true); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(s.home + "/later"); err != nil {
+			t.Fatal(err)
+		}
+		if err := local.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+		check("agent/install/current-version", "1.8.0\n")
+		for _, path := range []string{"host-probed", "agent/auth.json"} {
+			if _, err := os.Stat(target + "/" + path); !os.IsNotExist(err) {
+				t.Fatalf("unexpected %s", path)
+			}
+		}
+	})
+	t.Run("damaged state survives recreation", func(t *testing.T) {
+		t.Setenv("RECREATE", "1")
+		for _, path := range []string{"agent/auth.json", ".pi-seed.backup/previous/settings.json"} {
+			target := t.TempDir()
+			t.Setenv("GUEST", target)
+			write(t, target+"/"+path, "keep")
+			if err := s.prepare(false); err == nil || !strings.Contains(err.Error(), "damaged") {
+				t.Fatalf("expected damage error for %s: %v", path, err)
+			}
+			if got, err := os.ReadFile(target + "/" + path); err != nil || string(got) != "keep" {
+				t.Fatalf("lost %s: %v", path, err)
+			}
+		}
+	})
 	t.Run("global Pi before first host launch", func(t *testing.T) {
 		target := root + "/global-guest"
 		t.Setenv("GUEST", target)
 		write(t, root+"/bin/pi", "#!/bin/sh\n[ \"$1\" = --version ] && echo 1.2.3\n")
-		if err := s.prepare(false); err != nil {
+		if err := s.prepare(true); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := os.ReadFile(target + "/agent/install/current-version"); err != nil || string(got) != "1.2.3\n" {
@@ -432,7 +577,7 @@ chmod +x node_modules/.bin/pi
 		write(t, root+"/bin/gh", "#!/bin/sh\nexit 1\n")
 		initGitPackage(t, host)
 		write(t, host+"/settings.json", `{"packages":["git:github.com/user/plugin"]}`)
-		if err := private.prepare(false); err != nil {
+		if err := private.prepare(true); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -464,7 +609,7 @@ chmod +x node_modules/.bin/pi
 			"dep":{"name":"local-dep","version":"1.0.0"},
 			"node_modules/local-dep":{"resolved":"dep","link":true}
 		}}`)
-		if err := local.prepare(false); err != nil {
+		if err := local.prepare(true); err != nil {
 			t.Fatal(err)
 		}
 		installed := target + "/agent/extensions"
@@ -495,7 +640,7 @@ chmod +x node_modules/.bin/pi
 		t.Setenv("GUEST", target)
 		manifest := s.kit + "/sync-paths.txt"
 		write(t, manifest, "!extensions\n!extensions/binding.node\n")
-		if err := s.prepare(false); err == nil || !strings.Contains(err.Error(), "extensions/binding.node") {
+		if err := s.prepare(true); err == nil || !strings.Contains(err.Error(), "extensions/binding.node") {
 			t.Fatalf("expected missing archive entry, got %v", err)
 		}
 		if _, err := os.Stat(target + "/received"); !os.IsNotExist(err) {
@@ -503,7 +648,7 @@ chmod +x node_modules/.bin/pi
 		}
 	})
 	write(t, s.kit+"/sync-paths.txt", "!settings.json\n!extensions\n")
-	if err := s.prepare(false); err != nil {
+	if err := s.prepare(true); err != nil {
 		t.Fatal(err)
 	}
 	checkVersions("1.0.0", "1.2.3")

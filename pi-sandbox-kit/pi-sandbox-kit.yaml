@@ -1,8 +1,8 @@
 # syntax=docker/sandbox-kit:3
 schemaVersion: "3"
 kind: workload
-displayName: Pi with host versions and configuration
-description: Whole-process Pi isolation without extra model-facing tools.
+displayName: Pi Coding Agent
+description: Run Pi in an isolated sandbox with optional host configuration sync.
 
 args:
   image:
@@ -22,6 +22,12 @@ build: |
 
 capabilities:
   - type: com.docker.sandbox/sbx@1
+
+  # Keep staging, rollback and the active installation on one filesystem.
+  - type: com.docker.sandbox/volume@1
+    config:
+      path: /home/agent/.pi
+      mode: "0700"
 
   # Keep sessions outside the installation replaced by --sync.
   - type: com.docker.sandbox/volume@1

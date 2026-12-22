@@ -352,6 +352,14 @@ func TestPortableGitPin(t *testing.T) {
 	}
 }
 
+func TestMissingHostPi(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root)
+	if _, err := hostVersion(root); err == nil || !strings.Contains(err.Error(), "standalone") {
+		t.Fatalf("expected standalone guidance, got %v", err)
+	}
+}
+
 func TestPortableSyncTransfer(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin")
@@ -369,10 +377,13 @@ func main() {
 	t.Setenv("PATH", bin)
 	received := filepath.Join(root, "received.tar")
 	t.Setenv("RECEIVED_ARCHIVE", received)
-	s := Sandbox{name: "test", agent: filepath.Join(root, "agent"), kit: filepath.Join(root, "kit"), version: "1.2.3"}
-	write(t, filepath.Join(s.agent, "auth.json"), "secret")
+	s := Sandbox{name: "test", kit: filepath.Join(root, "kit")}
+	agent := filepath.Join(root, "agent")
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	write(t, filepath.Join(agent, "install", "current-version"), "1.2.3")
+	write(t, filepath.Join(agent, "auth.json"), "secret")
 	write(t, filepath.Join(s.kit, "sync-paths.txt"), "!auth.json\n")
-	if err := s.syncPi(); err != nil {
+	if err := s.syncPi(true); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(received)
@@ -390,9 +401,9 @@ func main() {
 	if err := os.Remove(received); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(s.agent, "addon.node"), "excluded")
+	write(t, filepath.Join(agent, "addon.node"), "excluded")
 	write(t, filepath.Join(s.kit, "sync-paths.txt"), "!auth.json\n!addon.node\n")
-	if err := s.syncPi(); err == nil {
+	if err := s.syncPi(true); err == nil {
 		t.Fatal("sent archive without required member")
 	}
 	if _, err := os.Stat(received); !os.IsNotExist(err) {

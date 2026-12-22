@@ -27,7 +27,8 @@ func TestGuestScriptsLFCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(root, ".gitattributes"), string(attributes))
-	for name, script := range map[string]string{"status.sh": statusScript, "sync.sh": syncScript} {
+	scripts := map[string]string{"status.sh": statusScript, "install.sh": installScript}
+	for name, script := range scripts {
 		if strings.ContainsRune(script, '\r') {
 			t.Errorf("%s embeds carriage returns", name)
 		}
@@ -36,13 +37,13 @@ func TestGuestScriptsLFCheckout(t *testing.T) {
 		write(t, path, strings.ReplaceAll(strings.ReplaceAll(script, "\r\n", "\n"), "\n", "\r\n"))
 	}
 	git("add", ".")
-	for _, name := range []string{"status.sh", "sync.sh"} {
+	for name := range scripts {
 		if err := os.Remove(filepath.Join(root, "internal", "sandbox", "guest", name)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	git("checkout-index", "--all", "--force")
-	for _, name := range []string{"status.sh", "sync.sh"} {
+	for name := range scripts {
 		data, err := os.ReadFile(filepath.Join(root, "internal", "sandbox", "guest", name))
 		if err != nil {
 			t.Fatal(err)

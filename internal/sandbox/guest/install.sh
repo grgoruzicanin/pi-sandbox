@@ -18,15 +18,26 @@ fi
 
 pi_home=$1
 agent_dir="$pi_home/agent"
-mkdir -p "$pi_home"
+mkdir -p -m 700 "$pi_home"
 exec 9<"$pi_home"
 flock -n -E 75 9 || {
   status=$?
   if [[ $status == 75 ]]; then
-    echo "Cannot sync: another sync is in progress in this sandbox." >&2
+    echo "Another Pi installation or sync is in progress in this sandbox." >&2
   fi
   exit "$status"
 }
+
+# Only an explicit sync supplies a version and an archive. Recheck under
+# the lock: another installer may have finished since the launcher probed.
+shift
+requested=${1:-}
+if [[ -z $requested ]]; then
+  if [[ -L $pi_home || -e $agent_dir || -L $agent_dir ]] || compgen -G "$pi_home/.pi-seed.*" >/dev/null; then
+    echo "Refusing to overwrite existing Pi state. Inspect $pi_home and retry." >&2
+    exit 1
+  fi
+fi
 
 # Keep both renames on one filesystem. The paths record which renames
 # finished if a signal arrives during replacement.
@@ -51,10 +62,20 @@ cleanup() {
 trap cleanup EXIT
 trap "exit 1" HUP INT TERM
 
-version=$2
-shift 2
+releases=https://pi.dev/api/installer/releases
 mkdir -m 700 "$stage/config" "$stage/agent"
-tar --no-same-owner -xf - -C "$stage/config"
+if [[ -z $requested ]]; then
+  curl -fsSL --retry 3 "$releases/latest" -o "$stage/latest.json"
+  version=$(node -p 'require(process.argv[1]).version' "$stage/latest.json")
+  if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Invalid latest stable Pi release metadata." >&2
+    exit 1
+  fi
+else
+  version=$requested
+  shift
+  tar --no-same-owner -xf - -C "$stage/config"
+fi
 
 # The interactive installer always selects latest. Use the same versioned
 # release manifests and releases-v1 layout, even when syncing a downgrade.
@@ -64,7 +85,7 @@ tar --no-same-owner -xf - -C "$stage/config"
   release="install/releases/$version"
   mkdir -p "$release" bin
   for file in package.json package-lock.json; do
-    curl -fsSL --retry 3 "https://pi.dev/api/installer/releases/$version/$file" -o "$release/$file"
+    curl -fsSL --retry 3 "$releases/$version/$file" -o "$release/$file"
   done
   (cd "$release" && npm ci --ignore-scripts --min-release-age=0 --omit=dev --include=optional --no-fund --no-audit)
   printf '%s\n' "$version" > install/current-version
@@ -135,9 +156,14 @@ fi
 check_idle
 replacing=1
 if [[ -e "$agent_dir" || -L "$agent_dir" ]]; then
+  if [[ -z $requested ]]; then
+    echo "Refusing to replace existing Pi state at $agent_dir." >&2
+    exit 1
+  fi
   mv -T -- "$agent_dir" "$stage/previous"
 fi
-mv -T -- "$stage/agent" "$agent_dir"
+mv -nT -- "$stage/agent" "$agent_dir"
+[[ ! -e $stage/agent ]] || exit 1
 actual=$("$agent_dir/bin/pi" --version </dev/null 9<&-)
 if [[ $actual != "$version" ]]; then
   echo "Expected Pi $version, got $actual." >&2
