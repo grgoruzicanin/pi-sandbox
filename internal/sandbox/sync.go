@@ -3,6 +3,7 @@ package sandbox
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -14,27 +15,59 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"go.yaml.in/yaml/v3"
 )
 
 var validVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?(\+[a-zA-Z0-9.-]+)?$`)
 
-func (s *Sandbox) agentDir() (string, error) {
-	file := filepath.Join(s.kit, "pi-agent-dir.txt")
+type syncConfig struct {
+	AgentDir      string   `yaml:"agent_dir"`
+	Paths         []string `yaml:"paths"`
+	RequiredPaths []string `yaml:"required_paths"`
+}
+
+func readSyncConfig(file string) (*syncConfig, error) {
+	if err := readableFile(file); err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(file)
-	if err != nil && !os.IsNotExist(err) {
-		return "", err
+	if err != nil {
+		return nil, err
 	}
-	var dir string
-	for _, line := range strings.Split(string(data), "\n") {
-		value := strings.TrimSpace(line)
-		if value == "" || strings.HasPrefix(value, "#") {
-			continue
-		}
-		if dir != "" {
-			return "", fmt.Errorf("%s: expected only one Pi agent directory", file)
-		}
-		dir = value
+	// Decoding into strings loses explicit nulls, including entire list entries.
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
+	if err := rejectSyncNulls(&doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var cfg *syncConfig
+	if err := dec.Decode(&cfg); err != nil && err != io.EOF {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	if cfg == nil || dec.Decode(new(yaml.Node)) != io.EOF {
+		return nil, fmt.Errorf("%s: expected one YAML mapping", file)
+	}
+	return cfg, nil
+}
+
+func rejectSyncNulls(node *yaml.Node) error {
+	if node.ShortTag() == "!!null" {
+		return fmt.Errorf("line %d: null is not allowed in sync configuration", node.Line)
+	}
+	for _, child := range node.Content {
+		if err := rejectSyncNulls(child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Sandbox) agentDir(dir string) (string, error) {
 	if dir == "" {
 		dir = env("PI_CODING_AGENT_DIR", "~/.pi/agent")
 	}
@@ -111,55 +144,51 @@ type syncPlan struct {
 	required []string
 }
 
-func syncPaths(agent, manifest, version string) (*syncPlan, error) {
-	f, err := os.Open(manifest)
-	if err != nil {
+func (cfg *syncConfig) plan(agent, version string) (*syncPlan, error) {
+	plan := &syncPlan{}
+	if err := plan.addPaths(agent, version, cfg.Paths, false); err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	plan := &syncPlan{}
-	lines := bufio.NewScanner(f)
-	for lines.Scan() {
-		entry := lines.Text()
-		if entry == "" || strings.HasPrefix(entry, "#") {
-			continue
-		}
-		path, required := strings.CutPrefix(entry, "!")
-		path = strings.ReplaceAll(path, "{version}", version)
+	if err := plan.addPaths(agent, version, cfg.RequiredPaths, true); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+func (plan *syncPlan) addPaths(agent, version string, entries []string, required bool) error {
+	for _, entry := range entries {
+		path := strings.ReplaceAll(entry, "{version}", version)
 		if path == "." || !fs.ValidPath(path) || !filepath.IsLocal(path) || strings.ContainsAny(path, "\\:\x00") {
-			return nil, fmt.Errorf("Invalid kit sync path: %s", entry)
+			return fmt.Errorf("Invalid kit sync path: %s", entry)
 		}
 		parts := strings.Split(path, "/")
 		switch parts[0] {
 		case "bin", "install", "npm", "git":
-			return nil, fmt.Errorf("Sync path conflicts with the sandbox Pi installation: %s", path)
+			return fmt.Errorf("Sync path conflicts with the sandbox Pi installation: %s", path)
 		}
 		// Preserve leaf links, but never follow intermediate ones.
 		parent := agent
 		for _, part := range parts[:len(parts)-1] {
 			parent = filepath.Join(parent, part)
 			if err := rejectLink(parent); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		full := filepath.Join(agent, path)
 		if _, err := os.Stat(full); missingPath(err) {
 			if required {
-				return nil, fmt.Errorf("Missing required sync path: %s", full)
+				return fmt.Errorf("Missing required sync path: %s", full)
 			}
 			continue
 		} else if err != nil {
-			return nil, err
+			return err
 		}
 		plan.paths = append(plan.paths, path)
 		if required {
 			plan.required = append(plan.required, path)
 		}
 	}
-	if err := lines.Err(); err != nil {
-		return nil, err
-	}
-	return plan, nil
+	return nil
 }
 
 // Check required paths against the actual archive, including exclusions.
@@ -279,11 +308,11 @@ func (p *syncPlan) writeArchive(w io.Writer, agent string) error {
 }
 
 func (s *Sandbox) syncPi(exists bool) error {
-	manifest := filepath.Join(s.kit, "sync-paths.txt")
-	if err := readableFile(manifest); err != nil {
+	cfg, err := readSyncConfig(filepath.Join(s.kit, "sync.yaml"))
+	if err != nil {
 		return err
 	}
-	agent, err := s.agentDir()
+	agent, err := s.agentDir(cfg.AgentDir)
 	if err != nil {
 		return err
 	}
@@ -291,7 +320,7 @@ func (s *Sandbox) syncPi(exists bool) error {
 	if err != nil {
 		return err
 	}
-	plan, err := syncPaths(agent, manifest, version)
+	plan, err := cfg.plan(agent, version)
 	if err != nil {
 		return err
 	}

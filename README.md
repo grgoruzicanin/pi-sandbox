@@ -42,7 +42,7 @@ Install the default kit from the same directory.
 kit="${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit"
 mkdir -p "$kit"
 install -m644 pi-sandbox-kit/pi-sandbox-kit.yaml "$kit/kit.yaml"
-install -m644 pi-sandbox-kit/sync-paths.txt pi-sandbox-kit/pi-agent-dir.txt "$kit/"
+install -m644 pi-sandbox-kit/sync.yaml "$kit/"
 ```
 
 Ensure `~/.local/bin` is on your `PATH`.
@@ -60,7 +60,7 @@ $config = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $H
 $kit = Join-Path $config "pi-sandbox\kit"
 New-Item -ItemType Directory -Force $kit | Out-Null
 Copy-Item pi-sandbox-kit/pi-sandbox-kit.yaml (Join-Path $kit "kit.yaml")
-Copy-Item pi-sandbox-kit/sync-paths.txt, pi-sandbox-kit/pi-agent-dir.txt $kit
+Copy-Item pi-sandbox-kit/sync.yaml $kit
 ```
 
 Add `$HOME\.local\bin` to your user `PATH`. The default kit location is `$HOME\.config\pi-sandbox\kit` on all hosts, unless `XDG_CONFIG_HOME` or `PI_SANDBOX_KIT` overrides it. On Windows, `HOME` here means your user profile directory.
@@ -135,31 +135,33 @@ If a directory name matches a subcommand or starts with `-`, prefix it with `./`
 
 Only `sync` and `--sync` read host Pi. They install the host's exact Pi version, including downgrades, and replace rather than merge the sandbox setup even if versions match. With `settings.json` enabled, sync also matches user-level npm package versions and Git commits. Failed syncs never fall back to a clean install.
 
-Standalone creation needs only `kit.yaml`. Both files below are ignored outside explicit sync:
+Standalone creation needs only `kit.yaml`. Explicit sync also requires [`sync.yaml`](pi-sandbox-kit/sync.yaml) in the same directory. It accepts three keys and rejects unknown keys:
 
-- `pi-agent-dir.txt` (optional) — host Pi directory (default: `PI_CODING_AGENT_DIR` or `~/.pi/agent`). Use an absolute host path (including a drive or UNC path on Windows) or `~/…`.
-- [`sync-paths.txt`](pi-sandbox-kit/sync-paths.txt) (required for sync) — files to copy. Host sessions and project trust decisions stay on the host by default.
+- `agent_dir` — optional host Pi directory (default: `PI_CODING_AGENT_DIR` or `~/.pi/agent`). Use an absolute host path (including a drive or UNC path on Windows) or `~/…`.
+- `paths` — files and directories to copy if present.
+- `required_paths` — files and directories that must be present and included in the archive, or sync fails.
 
-Add or comment out paths relative to the Pi directory:
+Both lists use paths relative to the host Pi directory. For example:
 
-```text
-my-plugin/settings.json
-#auth.json
-#models.json
-#mcp.json
-#mcp-auth.json
-#trust.json
+```yaml
+# agent_dir: ~/.pi/agent
+paths:
+  - settings.json
+  - extensions
+  # - models.json
+required_paths:
+  - my-plugin/settings.json
 ```
 
 The bundled kit excludes `auth.json` (Pi credentials), `models.json` (custom model providers), `mcp.json` (user-level MCP server configuration), `mcp-auth.json` (MCP credentials), and `trust.json` (saved project trust decisions) by default. To sync a file, remove its leading `#`. Review `models.json` and `mcp.json` for inline secrets and host-specific commands before enabling them.
 
 **OAuth credentials:** Leave `auth.json` and `mcp-auth.json` excluded and sign in separately in the sandbox. If you sync these files, the host and sandbox can share the same OAuth refresh token. When a provider rotates that token during a refresh, the other environment’s copy can become invalid, requiring you to sign in again. This risk does not apply to static API keys.
 
-Use one path per line without a trailing slash. Prefix required paths with `!`. `{version}` expands to the host Pi version. The top-level `bin`, `install`, `npm`, and `git` directories are reserved for the sandbox.
+Use `/` separators on every platform, including Windows, without a trailing slash. `{version}` expands to the host Pi version. The top-level `bin`, `install`, `npm`, and `git` directories are reserved for the sandbox.
 
-Sync manifest paths use `/` separators on every platform, including Windows. Host symlinks are preserved, not converted to guest paths; absolute links must make sense inside the Linux sandbox.
+Host symlinks are preserved, not converted to guest paths; absolute links must make sense inside the Linux sandbox.
 
-Sync excludes `node_modules`, `.git`, `*.node`, `*.so`, `*.dylib`, `*.dll`, and `*.exe` from all synced resources, not just extensions. If an exclusion matches a path marked as required (`!`), sync fails.
+Sync excludes `node_modules`, `.git`, `*.node`, `*.so`, `*.dylib`, `*.dll`, and `*.exe` from all synced resources, not just extensions. If an exclusion matches a path in `required_paths`, sync fails.
 
 For local extensions, declare runtime dependencies in `extensions/package.json` (shared) or `extensions/<name>/package.json`. The sandbox runs `npm ci` with a `package-lock.json` or `npm-shrinkwrap.json`, otherwise `npm install` without creating a lockfile. It skips dev dependencies and lifecycle scripts, so dependencies that require install scripts may need additional setup.
 
@@ -271,7 +273,7 @@ If you already removed the sandbox but kept its volumes, use `sbx volume ls` to 
 
 ### Installed kit (optional)
 
-Review `kit.yaml`, `sync-paths.txt`, and `pi-agent-dir.txt` in `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`. Back up any customizations, then delete just those files if you no longer need them. Leave any separate `PI_SANDBOX_KIT` directory untouched.
+Review `kit.yaml` and `sync.yaml` in `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`. Back up any customizations, then delete just those files if you no longer need them. Leave any separate `PI_SANDBOX_KIT` directory untouched.
 
 ### Launcher
 

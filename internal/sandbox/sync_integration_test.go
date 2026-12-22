@@ -92,22 +92,20 @@ func TestWriteArchiveWithoutHostTools(t *testing.T) {
 
 func TestSyncPaths(t *testing.T) {
 	root := t.TempDir()
-	agent, manifest := root+"/agent", root+"/manifest"
+	agent := root + "/agent"
 	version := agent + "/install/current-version"
 	write(t, version, "1.0.0+build\n")
 	write(t, agent+"/config/1.0.0+build", "")
 	if err := os.Symlink(root, agent+"/link"); err != nil {
 		t.Fatal(err)
 	}
-	write(t, manifest, "# comment\nmissing\n!config/{version}")
-	if plan, err := syncPaths(agent, manifest, "1.0.0+build"); err != nil || len(plan.paths) != 1 || plan.paths[0] != "config/1.0.0+build" {
+	cfg := syncConfig{Paths: []string{"missing"}, RequiredPaths: []string{"config/{version}"}}
+	if plan, err := cfg.plan(agent, "1.0.0+build"); err != nil || len(plan.paths) != 1 || plan.paths[0] != "config/1.0.0+build" {
 		t.Fatalf("got %+v, %v", plan, err)
 	}
-	for _, path := range []string{"!missing", "!", ".", "..", "/abs", "a/../b", "a//b", "a/", "link/manifest", "bin/pi", "install", "npm", "git"} {
-		write(t, manifest, path)
-		if _, err := syncPaths(agent, manifest, "1.0.0"); err == nil {
-			t.Errorf("accepted %q", path)
-		}
+	cfg = syncConfig{Paths: []string{"link/file"}}
+	if _, err := cfg.plan(agent, "1.0.0"); err == nil {
+		t.Error("accepted intermediate symlink")
 	}
 	for _, v := range []string{"", ".", "..", "a/b", "a b"} {
 		write(t, version, v+"\n")
@@ -121,20 +119,14 @@ func TestAgentDirConfig(t *testing.T) {
 	root := t.TempDir()
 	s := Sandbox{home: root, kit: root}
 	t.Setenv("PI_CODING_AGENT_DIR", root)
-	file := root + "/pi-agent-dir.txt"
-	write(t, file, "# Replace this line with an absolute or ~/ path.\n\n  ~/custom agent  \n  # comment\n")
-	if got, err := s.agentDir(); err != nil || got != root+"/custom agent" {
+	file := root + "/sync.yaml"
+	write(t, file, "agent_dir: ~/custom agent  # comment\n")
+	cfg, err := readSyncConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.agentDir(cfg.AgentDir); err != nil || got != root+"/custom agent" {
 		t.Fatalf("configured directory: %q, %v", got, err)
-	}
-	write(t, file, "  # comment\n\n")
-	if got, err := s.agentDir(); err != nil || got != root {
-		t.Fatalf("environment fallback: %q, %v", got, err)
-	}
-	for _, config := range []string{"# comment\nrelative\n", "~/first\n~/second\n"} {
-		write(t, file, config)
-		if _, err := s.agentDir(); err == nil {
-			t.Errorf("accepted invalid configuration %q", config)
-		}
 	}
 }
 
@@ -142,7 +134,7 @@ func TestUnmanagedHost(t *testing.T) {
 	root := t.TempDir()
 	s := Sandbox{home: root, kit: root}
 	t.Setenv("PI_CODING_AGENT_DIR", "")
-	dir, err := s.agentDir()
+	dir, err := s.agentDir("")
 	if err != nil || dir != root+"/.pi/agent" {
 		t.Fatalf("default: %q, %v", dir, err)
 	}
@@ -152,7 +144,7 @@ func TestUnmanagedHost(t *testing.T) {
 		t.Fatalf("global Pi: %q, %v", got, err)
 	}
 	t.Setenv("PI_CODING_AGENT_DIR", root)
-	dir, err = s.agentDir()
+	dir, err = s.agentDir("")
 	if err != nil || dir != root {
 		t.Fatalf("environment: %q, %v", dir, err)
 	}
@@ -389,8 +381,9 @@ chmod +x node_modules/.bin/pi
 	t.Setenv("LATEST", "1.10.0")
 	t.Setenv("REAL_NODE", node)
 	write(t, s.kit+"/kit.yaml", "")
-	write(t, s.kit+"/pi-agent-dir.txt", "~/custom agent\n")
-	write(t, s.kit+"/sync-paths.txt", "settings.json\nextensions\n")
+	const agentConfig = "agent_dir: ~/custom agent\n"
+	const defaultConfig = agentConfig + "paths: [settings.json, extensions]\n"
+	write(t, s.kit+"/sync.yaml", defaultConfig)
 	// link/.. resolves to the kit, but lexical cleaning selects root instead.
 	if err := os.Mkdir(s.kit+"/child", 0700); err != nil {
 		t.Fatal(err)
@@ -400,7 +393,7 @@ chmod +x node_modules/.bin/pi
 	}
 	s.kit = root + "/link/.."
 	write(t, root+"/kit.yaml", "")
-	write(t, root+"/sync-paths.txt", "!auth.json\n")
+	write(t, root+"/sync.yaml", "required_paths: [auth.json]\n")
 	// Pi accepts a leading UTF-8 BOM. Pin packages without changing the synced bytes.
 	const old = "\uFEFF" + `{"packages":[{"source":"npm:@scope/pkg@^1","skills":[]}]}`
 	const updated = `{"packages":["npm:@scope/pkg"]}`
@@ -484,8 +477,8 @@ chmod +x node_modules/.bin/pi
 		local.kit = root + "/standalone-kit"
 		write(t, local.kit+"/kit.yaml", "")
 		write(t, root+"/bin/pi", "#!/bin/sh\ntouch \"$GUEST/host-probed\"\nexit 99\n")
-		if err := local.prepare(true); err == nil || !strings.Contains(err.Error(), "sync-paths.txt") {
-			t.Fatalf("expected manifest error: %v", err)
+		if err := local.prepare(true); err == nil || !strings.Contains(err.Error(), "sync.yaml") {
+			t.Fatalf("expected sync config error: %v", err)
 		}
 		if _, err := os.Stat(target); !os.IsNotExist(err) {
 			t.Fatal("created sandbox on failed sync")
@@ -505,8 +498,7 @@ chmod +x node_modules/.bin/pi
 		if err := exec.Command("bash", "-c", installScript, "bash", target).Run(); err == nil {
 			t.Fatal("fresh installer replaced an existing installation")
 		}
-		write(t, local.kit+"/pi-agent-dir.txt", "broken\nconfig\n")
-		write(t, local.kit+"/sync-paths.txt", "../invalid\n")
+		write(t, local.kit+"/sync.yaml", "broken: [\n")
 		t.Setenv("RECREATE", "1")
 		local.syncGH = true
 		write(t, root+"/bin/gh", "#!/bin/sh\nexit 1\n")
@@ -517,8 +509,7 @@ chmod +x node_modules/.bin/pi
 		check("agent/auth.json", "private")
 		t.Setenv("RECREATE", "")
 		local.syncGH = false
-		write(t, local.kit+"/pi-agent-dir.txt", "~/later\n")
-		write(t, local.kit+"/sync-paths.txt", "settings.json\n")
+		write(t, local.kit+"/sync.yaml", "agent_dir: ~/later\npaths: [settings.json]\n")
 		write(t, s.home+"/later/install/current-version", "1.8.0")
 		if err := local.prepare(true); err != nil {
 			t.Fatal(err)
@@ -563,8 +554,8 @@ chmod +x node_modules/.bin/pi
 		if _, err := os.Stat(host); !os.IsNotExist(err) {
 			t.Fatalf("expected host agent directory to remain absent, got %v", err)
 		}
-		write(t, root+"/kit/sync-paths.txt", "!auth.json\n")
-		defer write(t, root+"/kit/sync-paths.txt", "settings.json\nextensions\n")
+		write(t, root+"/kit/sync.yaml", agentConfig+"required_paths: [auth.json]\n")
+		defer write(t, root+"/kit/sync.yaml", defaultConfig)
 		if err := s.prepare(true); err == nil || !strings.Contains(err.Error(), "Missing required sync path") {
 			t.Fatalf("expected missing required path, got %v", err)
 		}
@@ -594,8 +585,7 @@ chmod +x node_modules/.bin/pi
 		local := s
 		local.kit = root + "/extension-kit"
 		write(t, local.kit+"/kit.yaml", "")
-		write(t, local.kit+"/pi-agent-dir.txt", "~/local\n")
-		write(t, local.kit+"/sync-paths.txt", "extensions\n")
+		write(t, local.kit+"/sync.yaml", "agent_dir: ~/local\npaths: [extensions]\n")
 		write(t, s.home+"/local/install/current-version", "1.0.0\n")
 		ext := s.home + "/local/extensions"
 		write(t, ext+"/package.json", `{"dependencies":{"shared":"file:./fixtures/shared"}}`)
@@ -638,8 +628,7 @@ chmod +x node_modules/.bin/pi
 	t.Run("required path excluded from archive", func(t *testing.T) {
 		target := root + "/excluded-guest"
 		t.Setenv("GUEST", target)
-		manifest := s.kit + "/sync-paths.txt"
-		write(t, manifest, "!extensions\n!extensions/binding.node\n")
+		write(t, s.kit+"/sync.yaml", agentConfig+"required_paths: [extensions, extensions/binding.node]\n")
 		if err := s.prepare(true); err == nil || !strings.Contains(err.Error(), "extensions/binding.node") {
 			t.Fatalf("expected missing archive entry, got %v", err)
 		}
@@ -647,7 +636,7 @@ chmod +x node_modules/.bin/pi
 			t.Fatal("sent incomplete archive to guest")
 		}
 	})
-	write(t, s.kit+"/sync-paths.txt", "!settings.json\n!extensions\n")
+	write(t, s.kit+"/sync.yaml", agentConfig+"required_paths: [settings.json, extensions]\n")
 	if err := s.prepare(true); err != nil {
 		t.Fatal(err)
 	}

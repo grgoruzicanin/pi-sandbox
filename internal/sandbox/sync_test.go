@@ -25,19 +25,50 @@ func write(t *testing.T, path, data string) {
 	}
 }
 
-func TestBundledManifestExcludesSensitiveFiles(t *testing.T) {
+func TestInvalidSyncConfig(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sync.yaml")
+	for _, data := range []string{
+		"", "null", "paths: [", "paths: settings.json", "path: [settings.json]",
+		"required_paths:\n  - settings.json\n  -\n", "required_paths: null",
+		"paths: [settings.json, null]", "paths:", "agent_dir: ~",
+		"agent_dir: ~/first\nagent_dir: ~/second", "paths: []\n---\npaths: [auth.json]",
+	} {
+		write(t, file, data)
+		if _, err := readSyncConfig(file); err == nil || !strings.Contains(err.Error(), file) {
+			t.Errorf("expected config error with filename for %q, got %v", data, err)
+		}
+	}
+}
+
+func TestSyncConfigDefaultsAndLiteralPaths(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sync.yaml")
+	write(t, file, `paths: ["null", "~"]
+required_paths: []`)
+	cfg, err := readSyncConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AgentDir != "" || len(cfg.RequiredPaths) != 0 || len(cfg.Paths) != 2 || cfg.Paths[0] != "null" || cfg.Paths[1] != "~" {
+		t.Fatalf("unexpected sync config: %+v", cfg)
+	}
+}
+
+func TestBundledConfigExcludesSensitiveFiles(t *testing.T) {
 	agent := t.TempDir()
 	for _, name := range []string{"settings.json", "auth.json", "models.json", "mcp.json", "mcp-auth.json", "trust.json"} {
 		write(t, filepath.Join(agent, name), "{}")
 	}
 
-	manifest := filepath.Join("..", "..", "pi-sandbox-kit", "sync-paths.txt")
-	plan, err := syncPaths(agent, manifest, "1.0.0")
+	cfg, err := readSyncConfig(filepath.Join("..", "..", "pi-sandbox-kit", "sync.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := cfg.plan(agent, "1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(plan.paths) != 1 || plan.paths[0] != "settings.json" {
-		t.Fatalf("bundled manifest selected %q, want only settings.json", plan.paths)
+		t.Fatalf("bundled config selected %q, want only settings.json", plan.paths)
 	}
 }
 
@@ -240,19 +271,18 @@ func TestTemporaryArchive(t *testing.T) {
 
 func TestPortableSyncPaths(t *testing.T) {
 	root := t.TempDir()
-	manifest := filepath.Join(root, "manifest")
 	write(t, filepath.Join(root, "config", "1.0.0"), "")
-	write(t, manifest, "# comment\nmissing\n!config/{version}\n")
-	plan, err := syncPaths(root, manifest, "1.0.0")
+	cfg := syncConfig{Paths: []string{"missing"}, RequiredPaths: []string{"config/{version}"}}
+	plan, err := cfg.plan(root, "1.0.0")
 	if err != nil || len(plan.paths) != 1 || plan.paths[0] != "config/1.0.0" {
 		t.Fatalf("plan: %+v, %v", plan, err)
 	}
 	for _, path := range []string{
-		"!missing", "!", ".", "..", "/abs", "a/../b", "a//b", "a/",
+		"", ".", "..", "/abs", "a/../b", "a//b", "a/",
 		`a\b`, "C:/file", "bin/pi", "install", "npm", "git", "bad\x00path",
 	} {
-		write(t, manifest, path)
-		if _, err := syncPaths(root, manifest, "1.0.0"); err == nil {
+		cfg := syncConfig{Paths: []string{path}}
+		if _, err := cfg.plan(root, "1.0.0"); err == nil {
 			t.Errorf("accepted %q", path)
 		}
 	}
@@ -296,12 +326,10 @@ func TestWindowsPiShim(t *testing.T) {
 func TestPortableAgentDir(t *testing.T) {
 	root := t.TempDir()
 	s := Sandbox{home: root, kit: root}
-	write(t, filepath.Join(root, "pi-agent-dir.txt"), "# comment\n~/custom agent\n")
-	if got, err := s.agentDir(); err != nil || got != filepath.Join(root, "custom agent") {
+	if got, err := s.agentDir("~/custom agent"); err != nil || got != filepath.Join(root, "custom agent") {
 		t.Fatalf("agent directory: %q, %v", got, err)
 	}
-	write(t, filepath.Join(root, "pi-agent-dir.txt"), "relative")
-	if _, err := s.agentDir(); err == nil {
+	if _, err := s.agentDir("relative"); err == nil {
 		t.Fatal("accepted relative agent directory")
 	}
 }
@@ -382,7 +410,7 @@ func main() {
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
 	write(t, filepath.Join(agent, "install", "current-version"), "1.2.3")
 	write(t, filepath.Join(agent, "auth.json"), "secret")
-	write(t, filepath.Join(s.kit, "sync-paths.txt"), "!auth.json\n")
+	write(t, filepath.Join(s.kit, "sync.yaml"), "required_paths: [auth.json]\n")
 	if err := s.syncPi(true); err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +430,7 @@ func main() {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(agent, "addon.node"), "excluded")
-	write(t, filepath.Join(s.kit, "sync-paths.txt"), "!auth.json\n!addon.node\n")
+	write(t, filepath.Join(s.kit, "sync.yaml"), "required_paths: [auth.json, addon.node]\n")
 	if err := s.syncPi(true); err == nil {
 		t.Fatal("sent archive without required member")
 	}

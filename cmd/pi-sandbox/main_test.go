@@ -73,7 +73,7 @@ func TestLifecycle(t *testing.T) {
 		}
 	}
 	testutil.Command(t, filepath.Join(root, "bin"), "sbx", fakeSBX)
-	write("kit/sync-paths.txt", "settings.json\n")
+	write("kit/sync.yaml", "paths: [settings.json]\n")
 	write("kit/kit.yaml", "")
 	t.Setenv("PATH", filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HOME", filepath.Join(root, "home"))
