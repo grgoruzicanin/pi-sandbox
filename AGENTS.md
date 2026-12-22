@@ -1,3 +1,7 @@
+## Project Status
+
+This project is not yet released, so breaking changes are acceptable. Do not write migration code, add backward compatibility layers, or include migration notes in documentation.
+
 ## Git Commit Rules
 
 - Use Conventional Commits when asked to generate a commit message.
