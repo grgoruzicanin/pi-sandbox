@@ -27,12 +27,14 @@ capabilities:
   - type: com.docker.sandbox/volume@1
     config:
       path: /home/agent/.pi
+      size: 4g
       mode: "0700"
 
   # Keep sessions outside the installation replaced by --sync.
   - type: com.docker.sandbox/volume@1
     config:
       path: /home/agent/.pi-sessions
+      size: 2g
       mode: "0700"
 
   - type: com.docker.sandbox/git-identity@1
