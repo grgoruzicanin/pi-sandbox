@@ -3,7 +3,7 @@
 Run [Pi Coding Agent](https://pi.dev) in a persistent Linux microVM per project. Start with a clean Pi installation or import your host Pi setup. The launcher uses the [Microsandbox Go SDK](https://github.com/superradcompany/microsandbox) locally.
 
 > [!WARNING]
-> The selected directory is mounted **read-write** at `/workspace`. Guest edits, including changes to `.git` and executable files, affect the host. The guest has outbound network access. Only mount files and provide credentials you trust the agent and its tools to use.
+> The selected directory is mounted **read-write** at `/workspace` by default. Guest edits, including changes to `.git` and executable files, affect the host. The guest has outbound network access. Only mount files and provide credentials you trust the agent and its tools to use.
 
 ## Install
 
@@ -162,6 +162,7 @@ Set these on the host before running `pi-sandbox`.
 | `PI_SANDBOX_SLOT` | `main` | Select a separate VM and pair of volumes for the same project. |
 | `PI_SANDBOX_ENVIRONMENT` | `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/environments/default` | Path to the environment directory containing `sandbox.yaml` and `sync.yaml`. |
 | `PI_SANDBOX_IMAGE` | `docker.io/library/node:24-bookworm-slim` (bundled) | Override `image` in `sandbox.yaml` at VM creation. The configured build still runs. |
+| `PI_SANDBOX_WORKDIR` | `/workspace` | Override `workdir` in `sandbox.yaml` at VM creation. Sets both the guest mount point and starting directory. |
 | `PI_SANDBOX_IDLE_TIMEOUT` | `5m` | Set the idle timeout at VM creation (e.g. `90s`, `1h`, or `0` to disable). |
 | `PI_SANDBOX_SYNC_GIT` | On | Set to `0` to skip importing the host Git name and email at VM creation. |
 | `PI_SANDBOX_SYNC_GH` | Off | Set to `1` for [GitHub setup](#github-authentication) on VM creation (including `exec`), first Pi install, pending retries and explicit sync. |
@@ -184,6 +185,11 @@ Edit these files in place. Existing files are never overwritten, even on upgrade
 - [sync.yaml](internal/sandbox/environments/default/sync.yaml) selects host files to copy. Changes take effect on the next sync.
 
 Both files reject unknown fields. Use only trusted environments: `sandbox.yaml` can run code. Set `PI_SANDBOX_ENVIRONMENT` to the path of another environment directory. Missing files there are also created automatically. Selecting another environment does not change the project’s slot or create a separate VM.
+
+Set `workdir: /src` in `sandbox.yaml` to mount the selected host directory at `/src` and start guest sessions there. Use an absolute Linux path on every host, including Windows. The path cannot be `/` or overlap the Pi data volumes. On macOS or Linux, use `PI_SANDBOX_WORKDIR="$PWD" pi-sandbox` to match the current host path when creating a VM.
+
+> [!WARNING]
+> The host project is mounted **read-write** before the build runs as root. Choose a dedicated workdir outside guest system directories and paths modified by initialization scripts. For example, setting `workdir` or `PI_SANDBOX_WORKDIR` to `/var/lib/apt/lists` lets the default build’s cleanup command delete host project files.
 
 The default image is `docker.io/library/node:24-bookworm-slim`. `PI_SANDBOX_IMAGE` overrides only `image`; the configured build still runs. For a custom environment, edit `sandbox.yaml` or use a prepared OCI image:
 
@@ -211,7 +217,7 @@ scripts:
 
 Concurrent launches for the same project and slot wait for the build to finish. If an interruption leaves an incomplete VM, run `pi-sandbox remove --force` in that project with the same slot, then launch again. This keeps both Pi volumes but discards the VM's other files.
 
-Provide a writable `/home/node` for UID/GID 1000, Node.js 24 and npm, Bash, CA certificates, curl, Git, GNU tar and coreutils, `flock` and `pgrep`. GitHub provisioning also needs guest `gh`. The default build provides these tools. Normal guest sessions run as UID 1000 in `/workspace`.
+Provide a writable `/home/node` for UID/GID 1000, Node.js 24 and npm, Bash, CA certificates, curl, Git, GNU tar and coreutils, `flock` and `pgrep`. GitHub provisioning also needs guest `gh`. The default build provides these tools. Normal guest sessions run as UID 1000 in the configured workdir.
 
 ## Sync configuration
 

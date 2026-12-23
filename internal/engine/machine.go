@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -34,6 +36,7 @@ type Machine struct {
 
 type environment struct {
 	Image   string            `yaml:"image"`
+	Workdir string            `yaml:"workdir"`
 	Build   string            `yaml:"build"`
 	Scripts map[string]string `yaml:"scripts"`
 	Init    msb.InitConfig    `yaml:"init"`
@@ -43,7 +46,7 @@ type environment struct {
 }
 
 func (m *Machine) config() (environment, error) {
-	var cfg environment
+	cfg := environment{Workdir: "/workspace"}
 	if m.InitConfig != nil {
 		if err := m.InitConfig(); err != nil {
 			return cfg, err
@@ -66,6 +69,19 @@ func (m *Machine) config() (environment, error) {
 	}
 	if cfg.Image == "" {
 		return cfg, errors.New("sandbox image is required")
+	}
+	if dir := os.Getenv("PI_SANDBOX_WORKDIR"); dir != "" {
+		cfg.Workdir = dir
+	}
+	// Guest paths use Linux semantics regardless of the host OS.
+	cfg.Workdir = path.Clean(cfg.Workdir)
+	if !path.IsAbs(cfg.Workdir) || cfg.Workdir == "/" || strings.ContainsRune(cfg.Workdir, 0) {
+		return cfg, errors.New("workdir must be an absolute guest path other than /")
+	}
+	for _, v := range m.Volumes {
+		if strings.HasPrefix(cfg.Workdir+"/", v.Path+"/") || strings.HasPrefix(v.Path+"/", cfg.Workdir+"/") {
+			return cfg, fmt.Errorf("workdir %q overlaps sandbox volume %q", cfg.Workdir, v.Path)
+		}
 	}
 	if _, ok := cfg.Scripts["sandbox-build"]; ok {
 		return cfg, errors.New("sandbox-build is reserved for the creation script")
@@ -95,14 +111,14 @@ func (m *Machine) options(cfg environment) ([]msb.SandboxOption, error) {
 	}
 	owner := &msb.MountOwner{UID: 1000, GID: 1000}
 	mounts := map[string]msb.MountConfig{
-		"/workspace": msb.Mount.Bind(m.Project, msb.MountOptions{Owner: owner, HostPermissions: msb.HostPermissionsMirror}),
+		cfg.Workdir: msb.Mount.Bind(m.Project, msb.MountOptions{Owner: owner, HostPermissions: msb.HostPermissionsMirror}),
 	}
 	for _, v := range m.Volumes {
 		mounts[v.Path] = msb.Mount.NamedWith(v.Name, msb.MountOptions{Owner: owner}, msb.NamedVolumeOptions{Mode: msb.NamedVolumeEnsureExists, QuotaMiB: v.QuotaMiB})
 	}
 	opts := []msb.SandboxOption{
 		msb.WithImage(cfg.Image), msb.WithDetached(), msb.WithIdleTimeout(idle),
-		msb.WithMounts(mounts), msb.WithWorkdir("/workspace"), msb.WithUser("1000"),
+		msb.WithMounts(mounts), msb.WithWorkdir(cfg.Workdir), msb.WithUser("1000"),
 		msb.WithEnv(m.Env), msb.WithEnv(cfg.Env), msb.WithScripts(cfg.Scripts),
 	}
 	if cfg.Build != "" {

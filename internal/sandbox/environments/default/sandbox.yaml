@@ -1,4 +1,7 @@
 image: docker.io/library/node:24-bookworm-slim
+# The host project is mounted read-write before the build runs as root.
+# Avoid guest system paths such as /var/lib/apt/lists: cleanup can delete host files.
+workdir: /workspace
 cpus: 2
 memory_mib: 4096
 build: |

@@ -12,6 +12,7 @@ import (
 )
 
 func TestCreationOptions(t *testing.T) {
+	t.Setenv("PI_SANDBOX_WORKDIR", "")
 	m := Machine{Project: t.TempDir(), ConfigFile: filepath.Join(t.TempDir(), "sandbox.yaml"), Volumes: []Volume{{"test-agent", "/data", 4096}}}
 	if err := os.WriteFile(m.ConfigFile, []byte(`image: alpine
 memory_mib: 2048
@@ -40,7 +41,7 @@ env: {LANG: C}
 		}
 		if got.Image != "custom:1" || got.IdleTimeout != want || !got.Detached || got.CPUs != 2 || got.MemoryMiB != 2048 ||
 			got.Init.Cmd != "/init" || got.Init.Env["A"] != "B" || got.Scripts["sandbox-build"] == "" || got.Scripts["check"] != "echo ok" ||
-			got.Env["LANG"] != "C" || len(got.Volumes) != 2 || got.Workdir != "/workspace" {
+			got.Env["LANG"] != "C" || len(got.Volumes) != 2 || got.Workdir != "/workspace" || got.Volumes[got.Workdir].Bind != m.Project {
 			t.Fatalf("unexpected SDK options for %q: %+v", raw, got)
 		}
 	}
@@ -52,8 +53,42 @@ env: {LANG: C}
 	}
 }
 
+func TestGuestWorkdir(t *testing.T) {
+	t.Setenv("PI_SANDBOX_IDLE_TIMEOUT", "")
+	m := Machine{
+		Project: t.TempDir(), ConfigFile: filepath.Join(t.TempDir(), "sandbox.yaml"),
+		DefaultConfig: []byte("image: alpine\nworkdir: /src/my project"),
+		Volumes:       []Volume{{"test-agent", "/home/node/.pi", 4096}},
+	}
+	for override, want := range map[string]string{"": "/src/my project", "/home/node/code/": "/home/node/code"} {
+		t.Setenv("PI_SANDBOX_WORKDIR", override)
+		cfg, err := m.config()
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts, err := m.options(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got msb.SandboxConfig
+		for _, opt := range opts {
+			opt(&got)
+		}
+		if got.Workdir != want || got.Volumes[want].Bind != m.Project || len(got.Volumes) != 2 {
+			t.Fatalf("workdir %q, mounts %+v; want project at %q", got.Workdir, got.Volumes, want)
+		}
+	}
+	for _, dir := range []string{"relative", `C:\project`, "/", "/home/node", "/home/node/.pi", "/home/node/.pi/agent"} {
+		t.Setenv("PI_SANDBOX_WORKDIR", dir)
+		if _, err := m.config(); err == nil {
+			t.Errorf("accepted workdir %q", dir)
+		}
+	}
+}
+
 func TestMachineConfigLink(t *testing.T) {
 	t.Setenv("PI_SANDBOX_IMAGE", "")
+	t.Setenv("PI_SANDBOX_WORKDIR", "")
 	m := Machine{ConfigFile: filepath.Join(t.TempDir(), "sandbox.yaml"), DefaultConfig: []byte("image: default")}
 	if cfg, err := m.config(); err != nil || cfg.Image != "default" {
 		t.Fatalf("missing override: %+v, %v", cfg, err)
@@ -105,6 +140,7 @@ func TestInitializationGuard(t *testing.T) {
 
 func TestInvalidConfig(t *testing.T) {
 	t.Setenv("PI_SANDBOX_IMAGE", "")
+	t.Setenv("PI_SANDBOX_WORKDIR", "")
 	for _, data := range []string{"", "image: x\nunknown: 1", "image: x\n---\nimage: y", "image: x\ninit: {args: [a]}"} {
 		m := Machine{ConfigFile: filepath.Join(t.TempDir(), "sandbox.yaml"), DefaultConfig: []byte(data)}
 		if _, err := m.config(); err == nil {
