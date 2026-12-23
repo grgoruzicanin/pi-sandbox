@@ -1,0 +1,13 @@
+image: docker.io/library/node:24-bookworm-slim
+cpus: 2
+memory_mib: 4096
+build: |
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    bash ca-certificates curl git gh openssh-client procps ripgrep tar util-linux
+  rm -rf /var/lib/apt/lists/*
+# Optional native PID 1 configuration:
+# init:
+#   cmd: /sbin/init
+#   args: []
+#   env: {}

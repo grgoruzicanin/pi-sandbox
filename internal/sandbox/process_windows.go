@@ -3,24 +3,15 @@ package sandbox
 import (
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
 )
 
-func githubCredentialCommand() string {
-	// Use the native shell, not Unix env. No spaces before & in these unquoted
-	// assignments: cmd would include them in the environment variable values.
-	// Clear tokens each time the daemon resolves the saved login, not just
-	// when registering the command.
-	return `cmd.exe /d /c "set GH_TOKEN=&set GITHUB_TOKEN=&` + ghCLI + ` auth token --hostname github.com"`
-}
-
 func piVersionCommand() *exec.Cmd {
-	path, err := exec.LookPath(piCLI)
+	path, err := exec.LookPath("pi")
 	if err != nil {
-		return exec.Command(piCLI, "--version")
+		return exec.Command("pi", "--version")
 	}
 	ext := filepath.Ext(path)
 	if !strings.EqualFold(ext, ".cmd") && !strings.EqualFold(ext, ".bat") {
@@ -34,13 +25,4 @@ func piVersionCommand() *exec.Cmd {
 		CmdLine: syscall.EscapeArg(shell) + ` /d /s /c ""` + path + `" --version"`,
 	}
 	return cmd
-}
-
-// Windows cannot replace the current process. The child inherits the console
-// and receives its control events directly; wait and propagate its exit status.
-func execSBX(args ...string) error {
-	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, os.Interrupt)
-	defer signal.Stop(interrupts)
-	return sbx(args...).Run()
 }

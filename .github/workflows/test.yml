@@ -24,6 +24,14 @@ jobs:
           cache: false
       - run: go test ./...
       - run: go vet ./...
+      - name: Fetch and verify pinned assets
+        if: matrix.go == 'stable'
+        run: go run ./cmd/bundle
+      - name: Test offline runtime extraction and bundled launcher
+        if: matrix.go == 'stable'
+        run: go test -tags bundled ./...
+      - if: matrix.go == 'stable'
+        run: go build -trimpath -tags bundled ./cmd/pi-sandbox
 
   integration:
     name: Linux guest integration tests
@@ -38,3 +46,8 @@ jobs:
         with:
           node-version: '24'
       - run: go test -tags=integration ./...
+      - name: Enable KVM
+        run: sudo setfacl -m u:"$USER":rw /dev/kvm
+      - run: go run ./cmd/bundle
+      - name: Exercise the bundled VM, idle lifecycle, credentials and retained volumes
+        run: go test -timeout 8m -tags 'bundled live' ./internal/engine -run '^TestLive$'

@@ -1,292 +1,362 @@
 # pi-sandbox
 
-Run Pi Coding Agent in an isolated Docker sandbox for each project directory. No host Pi installation is required. Manage Pi entirely inside the sandbox, or explicitly import your host Pi version, packages and configuration.
+Run [Pi Coding Agent](https://pi.dev) in a persistent Linux microVM per project. Start with a clean Pi installation or import your host Pi setup. The launcher uses the [Microsandbox Go SDK](https://github.com/superradcompany/microsandbox) locally.
 
 > [!WARNING]
-> The sandbox mounts your project directory read-write, so edits affect your host files.
-> The bundled kit allows outbound TCP connections to any host and port.
-> Only use this setup with projects and extensions you trust. Before launching,
-> review [Sync configuration](#sync-configuration) and [Network access](#network-access).
+> The selected directory is mounted **read-write** at `/workspace`. Guest edits, including changes to `.git` and executable files, affect the host. The guest has outbound network access. Only mount files and provide credentials you trust the agent and its tools to use.
 
 ## Install
 
-The launcher runs on Linux, macOS, and Windows. The sandbox is always Linux and requires a [supported host and virtualization setup](https://docs.docker.com/sandboxes-cli/install/).
+Download the executable for your platform and `checksums.sha256` from [GitHub Releases](https://github.com/grgoruzicanin/pi-sandbox/releases). Until a release is published, use the [distribution build](#building-and-testing) from a source checkout or GitHub source archive.
 
-| Host dependency | Required? | Needed for |
+| Host | Executable | Requirements |
 | --- | --- | --- |
-| Docker Sandboxes (`sbx`) | Required | All commands except help, `version`, and `name`. Must support retained local kit volumes. |
-| Git | Required | Launching Pi, opening a shell, and syncing. |
-| Pi (managed or on `PATH`) | Optional | Only for `sync` and `--sync`. |
-| Go 1.22+ | Build and test only | Building the launcher and running tests. |
-| GitHub CLI (`gh`) | Optional | [GitHub authentication](#github-authentication). Also needed in the sandbox if enabled. |
+| Linux x86-64 / ARM64 | `pi-sandbox-linux-amd64` / `pi-sandbox-linux-arm64` | glibc, virtualization enabled, read/write access to `/dev/kvm` |
+| macOS Apple Silicon | `pi-sandbox-darwin-arm64` | Hypervisor.framework |
+| Windows 11 x86-64 / ARM64 | `pi-sandbox-windows-amd64.exe` / `pi-sandbox-windows-arm64.exe` | Windows Hypervisor Platform enabled; Windows support is in preview |
 
-The launcher embeds the guest scripts. Building the launcher and running the default tests do not require a sandbox.
+Verify the SHA-256 digest against the matching line in `checksums.sha256`. On Linux or macOS, for example:
 
-Installation and sync require sandbox access to `pi.dev` and npm. Syncing Git packages also requires access to their remotes.
-
-Tested with Docker Sandboxes (`sbx`) v0.56.0. Check your installed version with `sbx version`.
-
-On Linux or macOS, clone the repository, then build and install the launcher:
-
-```bash
-git clone https://github.com/grgoruzicanin/pi-sandbox.git
-cd pi-sandbox
-go build -o bin/pi-sandbox ./cmd/pi-sandbox
-mkdir -p ~/.local/bin
-install -m755 bin/pi-sandbox ~/.local/bin/pi-sandbox
+```sh
+file=pi-sandbox-linux-amd64  # change for your platform
+shasum -a 256 "$file"        # or: sha256sum "$file"
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$file" "$HOME/.local/bin/pi-sandbox"
 ```
 
-Install the default kit from the same directory.
-
-```bash
-kit="${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit"
-mkdir -p "$kit"
-install -m644 pi-sandbox-kit/pi-sandbox-kit.yaml "$kit/kit.yaml"
-install -m644 pi-sandbox-kit/sync.yaml "$kit/"
-```
-
-Ensure `~/.local/bin` is on your `PATH`.
-
-On Windows, use PowerShell:
+In PowerShell:
 
 ```powershell
-git clone https://github.com/grgoruzicanin/pi-sandbox.git
-Set-Location pi-sandbox
-go build -o bin/pi-sandbox.exe ./cmd/pi-sandbox
-$bin = Join-Path $HOME ".local\bin"
-New-Item -ItemType Directory -Force $bin | Out-Null
-Copy-Item bin/pi-sandbox.exe $bin
-$config = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $HOME ".config" }
-$kit = Join-Path $config "pi-sandbox\kit"
-New-Item -ItemType Directory -Force $kit | Out-Null
-Copy-Item pi-sandbox-kit/pi-sandbox-kit.yaml (Join-Path $kit "kit.yaml")
-Copy-Item pi-sandbox-kit/sync.yaml $kit
+$file = "pi-sandbox-windows-amd64.exe"
+Get-FileHash $file -Algorithm SHA256
+New-Item -ItemType Directory -Force "$HOME\.local\bin"
+Copy-Item $file "$HOME\.local\bin\pi-sandbox.exe"
 ```
 
-Add `$HOME\.local\bin` to your user `PATH`. The default kit location is `$HOME\.config\pi-sandbox\kit` on all hosts, unless `XDG_CONFIG_HOME` or `PI_SANDBOX_KIT` overrides it. On Windows, `HOME` here means your user profile directory.
+Add that `bin` directory to your `PATH`. No separate runtime, container engine, host Node.js or configuration files are required. The executable extracts its verified runtime on first use. Creating a guest still needs network access to the OCI registry and guest package repositories. Installing Pi uses `pi.dev` and npm.
+
+Optional host tools:
+
+- **Git** imports your name and email if available. It's required only to resolve installed Git package commits when syncing Pi settings that reference them.
+- **Pi** is needed only for `sync` or `--sync`.
+- **GitHub CLI (`gh`)** is needed only to provision or refresh a saved GitHub login.
+- **Go and a C compiler** are for building and testing, not running the distribution.
 
 ## Quick start
 
-From your project root, choose how to start:
-
-```bash
+```sh
 cd ~/Projects/my-project
-
-pi-sandbox                         # Start with a clean Pi installation
-# Or, instead:
-pi-sandbox --sync                  # Import the host setup and launch Pi
+pi-sandbox                         # Install the latest stable Pi and launch it
+pi-sandbox shell                   # Open Bash with Pi available
+pi-sandbox exec -- git status      # Run a command without checking or installing Pi
 ```
 
-The first `pi-sandbox` or `pi-sandbox shell` installs the latest stable Pi release inside the sandbox. Sign in, configure providers and customize settings there. Ordinary launches reuse the installation without checking host Pi, importing files or upgrading Pi.
+To start with your host setup instead, run `pi-sandbox --sync`. You can also import it later.
+
+> [!WARNING]
+> **Exit Pi before syncing.** `sync` and `--sync` replace the entire guest Pi installation, configuration, packages and saved Pi credentials, even if the versions match. Pi may be upgraded or downgraded. Sessions are preserved, but the [default sync configuration](#sync-configuration) excludes credentials, so expect to sign in again.
 
 ## Managing Pi
 
-```bash
-pi-sandbox                         # Launch the existing installation
-pi-sandbox -- --continue           # Continue the latest sandbox session
+Manage Pi independently in each sandbox. Sync is a one-time copy: you can uninstall host Pi afterward unless you plan to sync again. Ordinary launches neither check host Pi nor upgrade guest Pi.
+
+```sh
 pi-sandbox -- install npm:some-extension
 pi-sandbox -- install git:github.com/user/package
-pi-sandbox shell                   # Open Bash in the sandbox
-pi-sandbox sync                    # Replace the setup from the host without launching Pi
+pi-sandbox -- --continue           # Continue the latest session
+pi-sandbox sync                    # Import host Pi without launching it
 ```
 
-Sync is a one-time import, not a link. You can import later, continue managing Pi independently, or uninstall host Pi after syncing.
-
-> [!WARNING]
-> `sync` and `--sync` replace the sandbox's Pi installation, configuration, packages and saved credentials, **not** just the files selected for import. The default [sync configuration](#sync-configuration) excludes credentials, so expect to sign in again. Pi may be upgraded or downgraded. Sessions are preserved.
+To choose an earlier conversation, launch Pi and enter `/resume`.
 
 ## Commands
+
+| Command | What it does |
+| --- | --- |
+| `run` (default) | Launch Pi, installing it if missing. Add `--sync` to import host Pi first. |
+| `name` | Print the stable sandbox name without creating a VM. |
+| `sync` | Replace guest Pi from the host without launching it. |
+| `shell` | Prepare Pi and open Bash. |
+| `exec` | Create or start the VM as needed and run a command without preparing Pi. |
+| `stop` | Shut down the VM without deleting it. |
+| `remove` | Delete the VM, keeping both volumes unless you specify `--volumes`. |
+| `volumes` | List named volumes, including those retained after VM removal. |
+| `volume rm` | Permanently delete one named volume. |
+| `secret set github` | Provision or refresh GitHub access for this VM. |
+| `secret remove github` | Remove GitHub access and cancel pending retries. |
+| `help` | Show general or command-specific help. |
+| `version` | Print the launcher version. |
+
+<details>
+<summary>Full command syntax</summary>
 
 ```text
 pi-sandbox [run] [--sync] [DIRECTORY] [-- ARG...]
 pi-sandbox name [DIRECTORY]
 pi-sandbox sync [DIRECTORY]
 pi-sandbox shell [DIRECTORY]
+pi-sandbox exec [DIRECTORY] -- COMMAND [ARG...]
 pi-sandbox stop [DIRECTORY]
-pi-sandbox rm [--volumes] [-f | --force] [DIRECTORY]
-pi-sandbox sbx [ARG...]
+pi-sandbox remove [--volumes] [-f | --force] [DIRECTORY]
+pi-sandbox volumes
+pi-sandbox volume rm [-f | --force] NAME
+pi-sandbox secret set|remove github [DIRECTORY]
 pi-sandbox help [COMMAND]
 pi-sandbox version
 ```
 
-`DIRECTORY` defaults to the current directory. For Git projects, use a repository root that contains its Git metadata. The launcher rejects your home directory and its ancestors.
+</details>
 
-| Command | Action |
-| --- | --- |
-| `pi-sandbox`, `pi-sandbox run` | Create or reuse the sandbox and launch Pi. |
-| `pi-sandbox name` | Print the sandbox name without creating it. |
-| `pi-sandbox --sync` | Replace the sandbox’s Pi setup from the host, preserve sandbox sessions, and launch Pi. |
-| `pi-sandbox sync` | Do the same sync without launching Pi. Create the sandbox if needed. |
-| `pi-sandbox shell` | Create or reuse the sandbox and open Bash. |
-| `pi-sandbox stop` | Stop the sandbox without removing it. |
-| `pi-sandbox rm` | Remove the sandbox but retain Pi, packages, configuration, credentials and sessions. |
-| `pi-sandbox rm --volumes` | Remove the sandbox and permanently delete all saved sandbox state. |
-| `pi-sandbox sbx` | Run `sbx` directly, passing all remaining arguments unchanged. |
-| `pi-sandbox help`, `pi-sandbox -h`, `pi-sandbox --help` | Show help. Use `pi-sandbox help rm` or `pi-sandbox rm -h` for command help. |
-| `pi-sandbox version`, `pi-sandbox --version` | Print the launcher version. Use `pi-sandbox sbx version` for Docker Sandboxes or `pi-sandbox -- --version` for Pi. |
+`DIRECTORY` defaults to the current directory. Prefix command names and paths beginning with `-` with `./` (for example, `./stop` or `./-project`). Use the repository root if you need Git metadata: the launcher never widens the mount to reach an external Git directory. It rejects your home directory, its ancestors and private launcher state.
 
-`rm --volumes` asks for separate confirmation before deleting retained volumes. If you decline that prompt, the sandbox has already been removed but the volumes remain. Add `-f` or `--force` to skip all removal prompts and allow removal of a sandbox in use. **Force alone does not delete retained volumes.**
+`run` passes everything after `--` to Pi. These commands are equivalent: both sync first, then continue the latest session in `./project`.
 
-When launching Pi, put `--` after any launcher options and directory. Everything that follows goes directly to Pi. For example, `pi-sandbox --sync ./project -- -c` and `pi-sandbox run --sync ./project -- -c` are equivalent.
+```sh
+pi-sandbox --sync ./project -- -c
+pi-sandbox run --sync ./project -- -c
+```
 
-If a directory name matches a subcommand or starts with `-`, prefix it with `./`. For example, `pi-sandbox stop` stops the current sandbox, while `pi-sandbox ./stop` launches Pi in the `stop` directory.
+Use `pi-sandbox -- --version` for the guest Pi version. Interactive terminals use native PTY attachment. Piped commands stream stdin, stdout and stderr separately and propagate the guest exit code.
+
+## Idle shutdown and persistent state
+
+The VM stays running after you exit Pi. Microsandbox stops it after **five minutes of inactivity** by default. Attached Pi, shell and exec sessions keep it active, even when silent or waiting for input. Background processes alone do not. Set `PI_SANDBOX_IDLE_TIMEOUT=30m` to change the timeout or `PI_SANDBOX_IDLE_TIMEOUT=0` to disable it. Durations must be nonnegative whole seconds, for example `90s` or `1h`. The policy is saved at creation.
+
+`stop` shuts down the VM without deleting it. Launching again starts it. Each canonical project path and `PI_SANDBOX_SLOT` (default `main`) gets its own VM and two named volumes:
+
+| Volume suffix | Guest path | Contents |
+| --- | --- | --- |
+| `-agent` | `/home/node/.pi` | Pi installation, configuration, credentials, packages and recovery files (4 GiB quota) |
+| `-sessions` | `/home/node/.pi-sessions` | Conversations, outside the installation replaced by sync (2 GiB quota) |
+
+From the same project directory and slot, stop the VM if it’s running:
+
+```sh
+pi-sandbox stop
+```
+
+Choose what the next `pi-sandbox` launch should do:
+
+| Goal | Run before launching | Result |
+| --- | --- | --- |
+| Restart | Nothing else | Start the same VM with its existing configuration. |
+| Recreate | `pi-sandbox remove` | Apply the new `sandbox.yaml`, image or idle timeout. Reattach both volumes, **keeping Pi, credentials, packages and sessions**. |
+| Reset | `pi-sandbox remove --volumes` | Permanently delete both volumes and start fresh. |
+
+Removing a VM discards guest files outside the volumes, including custom session directories elsewhere in the VM. It does not delete the host project. A different image or Node.js runtime may require rebuilding native extensions.
+
+`remove --volumes` asks separately before deleting the volumes. Declining the second prompt leaves the VM removed but keeps its volumes. `--force` skips prompts and allows removal of a running VM; it does not imply `--volumes`. To delete retained volumes later, inspect `pi-sandbox volumes` and use `pi-sandbox volume rm NAME` for each one.
+
+## Network access
+
+The launcher uses [Microsandbox’s default public network policy](https://github.com/superradcompany/microsandbox/blob/v0.8.7/docs/security/network.mdx). The guest can reach public internet addresses and use gateway DNS. The policy blocks private LAN addresses, host services and cloud metadata endpoints. `localhost` refers to the guest. The launcher publishes no guest ports to the host.
+
+Public access is not limited to Pi or package registries. Guest tools can send workspace contents and readable credentials to external services.
+
+## Environment variables
+
+Set these on the host before running `pi-sandbox`.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `PI_SANDBOX_SLOT` | `main` | Select a separate VM and pair of volumes for the same project. |
+| `PI_SANDBOX_CONFIG` | `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox` | Choose the directory for `sandbox.yaml` and `sync.yaml` overrides. |
+| `PI_SANDBOX_IMAGE` | `docker.io/library/node:24-bookworm-slim` (bundled) | Override `image` in `sandbox.yaml` at VM creation. The configured build still runs. |
+| `PI_SANDBOX_IDLE_TIMEOUT` | `5m` | Set the idle timeout at VM creation (e.g. `90s`, `1h`, or `0` to disable). |
+| `PI_SANDBOX_SYNC_GIT` | On | Set to `0` to skip importing the host Git name and email at VM creation. |
+| `PI_SANDBOX_SYNC_GH` | Off | Set to `1` for [GitHub setup](#github-authentication) on VM creation (including `exec`), first Pi install, pending retries and explicit sync. |
+| `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Choose the host Pi directory for sync unless `sync.yaml` specifies `agent_dir`. |
+| `MSB_SECRET_STORE` | OS credential store | Set to `file` to store credentials in **unencrypted** host files. |
+
+## Sandbox configuration
+
+The executable includes [sandbox.yaml](internal/sandbox/defaults/sandbox.yaml) and [sync.yaml](internal/sandbox/defaults/sync.yaml). Each override replaces its entire default, and both files reject unknown fields. Use a trusted directory: `sandbox.yaml` can run code and `sync.yaml` selects host files to copy.
+
+To customize without a checkout, download either file from the links above at your release tag and save it under its original name. For example, on Linux or macOS, copy the downloaded defaults from `~/Downloads` without overwriting existing overrides:
+
+```sh
+config="${PI_SANDBOX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox}"
+mkdir -p "$config"
+cp -n "$HOME/Downloads/sandbox.yaml" "$config/"
+cp -n "$HOME/Downloads/sync.yaml" "$config/"
+```
+
+On Windows, the default is `$HOME\.config\pi-sandbox` unless `XDG_CONFIG_HOME` or `PI_SANDBOX_CONFIG` is set. [Recreate the VM](#idle-shutdown-and-persistent-state) to apply `sandbox.yaml` changes. `sync.yaml` takes effect on the next sync.
+
+The default image is `docker.io/library/node:24-bookworm-slim`. `PI_SANDBOX_IMAGE` overrides only `image`; the configured build still runs. For a custom environment, copy the default `sandbox.yaml` and edit it, or use a prepared OCI image:
+
+```yaml
+image: ghcr.io/example/my-pi-image:1
+cpus: 2
+memory_mib: 4096
+env:
+  EDITOR: vim
+build: |
+  apt-get update
+  apt-get install -y --no-install-recommends vim
+scripts:
+  check: |
+    #!/bin/sh
+    npm test
+# Optional native PID 1 configuration, for images with an init system:
+# init:
+#   cmd: /sbin/init
+#   args: []
+#   env: {}
+```
+
+`scripts` are native Microsandbox scripts available at `/.msb/scripts/` and on `PATH`. `build` is a one-time shell script run as root inside a new guest (`/bin/sh`, `set -eu`, working directory `/`). It runs after boot, before Git identity and Pi setup. Omit it for an already provisioned image. `sandbox-build` is reserved for it. `init` selects the guest's PID 1 **at boot**, not a post-build command. The init executable must already exist in the image; `cmd: auto` selects native auto-detection.
+
+Concurrent launches for the same project and slot wait for the build to finish. If an interruption leaves an incomplete VM, run `pi-sandbox remove --force` in that project with the same slot, then launch again. This keeps both Pi volumes but discards the VM's other files.
+
+Provide a writable `/home/node` for UID/GID 1000, Node.js 24 and npm, Bash, CA certificates, curl, Git, GNU tar and coreutils, `flock` and `pgrep`. GitHub provisioning also needs guest `gh`. The default build provides these tools. Normal guest sessions run as UID 1000 in `/workspace`.
 
 ## Sync configuration
 
-Only `sync` and `--sync` read host Pi. They install the host's exact Pi version, including downgrades, and replace rather than merge the sandbox setup even if versions match. With `settings.json` enabled, sync also matches user-level npm package versions and Git commits. Failed syncs never fall back to a clean install.
-
-Standalone creation needs only `kit.yaml`. Explicit sync also requires [`sync.yaml`](pi-sandbox-kit/sync.yaml) in the same directory. It accepts three keys and rejects unknown keys:
-
-- `agent_dir` — optional host Pi directory (default: `PI_CODING_AGENT_DIR` or `~/.pi/agent`). Use an absolute host path (including a drive or UNC path on Windows) or `~/…`.
-- `paths` — files and directories to copy if present.
-- `required_paths` — files and directories that must be present and included in the archive, or sync fails.
-
-Both lists use paths relative to the host Pi directory. For example:
+`sync` and `--sync` use the host's exact Pi version and, when `settings.json` is selected, pin installed user-level npm versions and Git commits. Git packages need network access to their remotes. Failed syncs do not fall back to a clean install.
 
 ```yaml
 # agent_dir: ~/.pi/agent
 paths:
   - settings.json
   - extensions
-  # - models.json
 required_paths:
   - my-plugin/settings.json
 ```
 
-The bundled kit excludes `auth.json` (Pi credentials), `models.json` (custom model providers), `mcp.json` (user-level MCP server configuration), `mcp-auth.json` (MCP credentials), and `trust.json` (saved project trust decisions) by default. To sync a file, remove its leading `#`. Review `models.json` and `mcp.json` for inline secrets and host-specific commands before enabling them.
+- `agent_dir` defaults to `PI_CODING_AGENT_DIR` or `~/.pi/agent`. Use an absolute host path or `~/…`.
+- `paths` selects optional files and directories. `required_paths` fails sync if an entry is missing or excluded from the archive.
+- Use relative `/`-separated paths on every platform, without trailing slashes. `{version}` expands to the host Pi version. Top-level `bin`, `install`, `npm` and `git` are reserved. Symlinks are preserved; their targets must make sense in Linux.
+- Sync excludes `node_modules`, `.git`, `*.node`, `*.so`, `*.dylib`, `*.dll` and `*.exe`.
 
-**OAuth credentials:** Leave `auth.json` and `mcp-auth.json` excluded and sign in separately in the sandbox. If you sync these files, the host and sandbox can share the same OAuth refresh token. When a provider rotates that token during a refresh, the other environment’s copy can become invalid, requiring you to sign in again. This risk does not apply to static API keys.
+**Local extensions.** Declare runtime dependencies in `extensions/package.json` (shared) or `extensions/<name>/package.json`. The guest runs `npm ci` with `package-lock.json` or `npm-shrinkwrap.json`, otherwise `npm install --no-package-lock`. It skips dev dependencies and lifecycle scripts. Packages requiring install scripts may need manual setup.
 
-Use `/` separators on every platform, including Windows, without a trailing slash. `{version}` expands to the host Pi version. The top-level `bin`, `install`, `npm`, and `git` directories are reserved for the sandbox.
+### Sensitive files
 
-Host symlinks are preserved, not converted to guest paths; absolute links must make sense inside the Linux sandbox.
+The [default selection](internal/sandbox/defaults/sync.yaml) excludes:
 
-Sync excludes `node_modules`, `.git`, `*.node`, `*.so`, `*.dylib`, `*.dll`, and `*.exe` from all synced resources, not just extensions. If an exclusion matches a path in `required_paths`, sync fails.
+- `auth.json` and `mcp-auth.json` — Pi and MCP credentials, respectively.
+- `models.json` and `mcp.json` — custom model providers and user-level MCP servers. Check for inline secrets and host-specific commands before including them.
+- `trust.json` — saved project trust decisions.
 
-For local extensions, declare runtime dependencies in `extensions/package.json` (shared) or `extensions/<name>/package.json`. The sandbox runs `npm ci` with a `package-lock.json` or `npm-shrinkwrap.json`, otherwise `npm install` without creating a lockfile. It skips dev dependencies and lifecycle scripts, so dependencies that require install scripts may need additional setup.
+Sign in separately when using OAuth. If the host and guest share a refresh token, rotation in one environment can invalidate the other’s copy. Static API keys do not have this rotation issue, but copying them still gives guest tools access.
 
-Close Pi on the host and in the sandbox, then run `pi-sandbox sync` to apply changes.
+### Recovering a failed sync
 
-Sync replaces the sandbox’s Pi agent directory, including any credentials you saved there. With the default kit, you may need to sign in again after each sync.
+Sync rejects overlapping installations and attempts to roll back a failed replacement. Ordinary launches refuse to overwrite a damaged or incomplete installation. If rollback fails:
 
-Sync rejects overlapping runs and restores the previous installation if replacement fails. If rollback fails, sync prints the recovery directory. If Pi is missing but configuration or recovery files remain, normal launch stops instead of overwriting them. Use `sbx exec` below to investigate, even after recreating the sandbox.
-
-**To restore Pi after an interrupted sync (e.g., a forced shutdown or `SIGKILL`):**
-
-1. Stop Pi and any active sync. Open the sandbox with `sbx exec -it "$(pi-sandbox name)" bash`.
-2. Look for `~/.pi/.pi-seed.*/previous`. If there’s no backup, stop here.
-3. Rename `~/.pi/agent` if it exists, then move the backup to `~/.pi/agent`.
-
-## Network access
-
-The bundled kit allows outbound TCP connections to any host and port. This can expose services on your local network. Host and organization policies still apply. UDP requires [separate host configuration](https://docs.docker.com/ai-governance/local/network-rules/#allow-outbound-udp).
-
-## Persistent state
-
-The bundled kit uses two private `sbx` volumes (mode `0700`). `/home/agent/.pi` holds the managed installation, configuration, credentials, packages and recovery files. `/home/agent/.pi-sessions` keeps sessions outside the directory replaced by sync. Stopping or removing the sandbox **retains sensitive data** in these volumes.
-
-```bash
-pi-sandbox stop                    # Stop without removing anything
-pi-sandbox rm                      # Remove the sandbox, retain Pi and sessions
-pi-sandbox                         # Recreate with retained state
-
-# To reset instead:
-pi-sandbox rm --volumes            # Permanently delete all sandbox state
-pi-sandbox                         # Install a fresh Pi
-```
-
-On the same machine, launching from the same project path with the same `PI_SANDBOX_SLOT` automatically reattaches both volumes. Use `/resume` in Pi to choose a conversation, or `pi-sandbox -- --continue` to continue the latest one. Files outside the volumes, including custom session directories elsewhere in the guest filesystem, do not survive removal. Changing the base image or Node.js runtime can break native dependencies; use a compatible image or rebuild affected packages inside the sandbox.
+1. Exit Pi and make sure no sync is running.
+2. Run `pi-sandbox exec -- bash` to bypass Pi checks.
+3. Inspect `~/.pi` with `ls -la ~/.pi` and look for a backup under `~/.pi/.pi-seed.*/previous`.
+4. If you have identified a good backup, rename any existing `~/.pi/agent` to an unused name, then move the chosen `previous` directory to `~/.pi/agent`. Never overwrite your only copy.
+5. Exit Bash and run `pi-sandbox` to verify the installation.
 
 ## Git identity
 
-`sbx` sets the sandbox's Git name and email at creation when both are available on the host. Syncing does not change them. To update the defaults without losing sessions, open `pi-sandbox shell` and run:
+On creation, when Git is available, the launcher reads the host's effective `user.name` and `user.email` in the selected directory and sets the available values as guest Git defaults. If a guest write fails, the next launch retries Git setup without repeating the build. Set `PI_SANDBOX_SYNC_GIT=0` to opt out. Project-local settings take precedence. Sync does not refresh identity. To refresh manually from the project directory:
 
-```bash
-git config --global user.name "Your Name"
-git config --global user.email "you@example.com"
+```sh
+pi-sandbox exec -- git config --global user.name "$(git config --get user.name)"
+pi-sandbox exec -- git config --global user.email "$(git config --get user.email)"
 ```
-
-Repository-local Git settings take precedence over these defaults.
 
 ## GitHub authentication
 
-After running `gh auth login` on the host, enable GitHub access when creating or recreating a sandbox, even without host Pi:
+Sign in with GitHub CLI **on the host** first. For an existing project, grant or refresh access explicitly:
 
-```bash
-PI_SANDBOX_SYNC_GH=1 pi-sandbox
+```sh
+gh auth login --hostname github.com
+pi-sandbox secret set github
 ```
 
-The same option works during explicit Pi sync. If GitHub setup fails, launch again with `PI_SANDBOX_SYNC_GH=1` to retry it. After setup succeeds, ordinary launches do not refresh GitHub access. In PowerShell, set `$env:PI_SANDBOX_SYNC_GH = "1"` before running `pi-sandbox`. Use `$env:NAME = "value"` for the other environment variables below as well.
+Alternatively, enable setup on first launch or before syncing private packages:
 
-This requires `gh` on both sides and an `sbx` version supporting `secret set --command --sandbox`. Provisioning replaces this sandbox’s GitHub secret with a [dynamic host credential](https://docs.docker.com/ai/sandboxes/workflows/authentication/), verifies GitHub API access, and configures Git HTTPS authentication. The host command reads the saved `github.com` login, ignoring `GH_TOKEN` and `GITHUB_TOKEN`. Docker’s proxy uses the real token on the host; the sandbox sees a placeholder. SSH keys and existing remotes are unchanged.
-
-Only enable this for trusted sandboxes: they can act as your GitHub account. The secret persists between launches and Docker caches the token. To remove the sandbox-specific secret, run `sbx secret rm github --sandbox "$(pi-sandbox name)"` on the host from the project root.
-
-## Environment variables
-
-| Variable | Purpose |
-| --- | --- |
-| `PI_SANDBOX_SLOT` | Select a separate sandbox for the same directory (default: `main`). |
-| `PI_SANDBOX_SYNC_GH` | Set to `1` to configure GitHub proxy authentication on initialization, recreation and explicit sync (off by default). |
-| `PI_SANDBOX_IMAGE` | Override the kit's base image (default: `docker.io/sbx/shell-image:latest`). The kit builder must be able to access the image. |
-| `PI_SANDBOX_KIT` | Override the kit directory (default: `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`). |
-
-The kit adds Node.js 24 and npm. Custom base images must be compatible with the Debian Node.js binaries and provide the `agent` account, Bash, GNU coreutils (including `mktemp` and `mv -T`) or compatible tools, `curl`, Git, `tar`, `flock`, and `pgrep`. GitHub authentication additionally requires `gh`.
-
-## Tests
-
-Run the portable tests and static checks from the repository root:
-
-```text
-go test ./...
-go vet ./...
-```
-
-These require **Go 1.22+ and Git** on Linux, macOS, or Windows. Command stand-ins are native Go executables. Symlink-specific tests skip when the host does not permit creating symlinks; enable Windows Developer Mode or use an account with the appropriate privilege to exercise them.
-
-The Linux guest-script integration tests are separate:
-
-```text
-go test -tags=integration ./...
-```
-
-Run this suite on Linux with Git, Bash, `tar`, `flock`, and GNU coreutils. Node.js and npm are needed for the local-extension dependency test, which otherwise skips. Network installers and `sbx` are simulated; no Docker sandbox or Pi installation is needed.
-
-GitHub Actions runs the portable tests and vet on Linux, macOS, and Windows with Go 1.22 and the current stable Go release. A separate Linux job runs the integration suite with Node.js 24.
-
-## Releases
-
-Build releases with Go 1.24 or later from a clean checkout of a semantic version tag (e.g. `v0.1.0`). Go embeds the version automatically.
-
-## Uninstallation
-
-Removing the launcher leaves the kit, sandboxes, credentials and other persistent state intact. If you also want to remove sandboxes, do that **before** removing the launcher.
-
-### Sandboxes and volumes (optional)
-
-From each project root, use the same `PI_SANDBOX_SLOT` you used to launch Pi. Stop the sandbox with `pi-sandbox stop`, then choose **one**:
-
-- `pi-sandbox rm` removes the sandbox but keeps its volumes, including credentials and sessions.
-- `pi-sandbox rm --volumes` **permanently deletes the sandbox and all its volumes, including credentials, configuration, packages and sessions**. Back up anything you want to keep first.
-
-If you already removed the sandbox but kept its volumes, use `sbx volume ls` to identify them. Only run `sbx volume rm VOLUME_NAME` after confirming which volume you want to delete.
-
-### Installed kit (optional)
-
-Review `kit.yaml` and `sync.yaml` in `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/kit`. Back up any customizations, then delete just those files if you no longer need them. Leave any separate `PI_SANDBOX_KIT` directory untouched.
-
-### Launcher
-
-```bash
-rm ~/.local/bin/pi-sandbox
+```sh
+PI_SANDBOX_SYNC_GH=1 pi-sandbox           # First launch
+PI_SANDBOX_SYNC_GH=1 pi-sandbox --sync    # Or import host Pi and launch
 ```
 
 In PowerShell:
 
 ```powershell
-Remove-Item "$HOME\.local\bin\pi-sandbox.exe"
+$env:PI_SANDBOX_SYNC_GH = "1"
+pi-sandbox                              # Or: pi-sandbox --sync
+Remove-Item Env:PI_SANDBOX_SYNC_GH
 ```
+
+Host `gh auth token --hostname github.com` reads your saved login, ignoring `GH_TOKEN` and `GITHUB_TOKEN` overrides. The launcher verifies API access in the guest and configures Git HTTPS via `gh auth setup-git`. SSH keys and remotes are unchanged. Adding a credential can restart the VM; finish active work first.
+
+- **Provision:** With `PI_SANDBOX_SYNC_GH=1`, `run` and `shell` provision on VM creation or when Pi is missing. `exec` provisions only when it creates the VM, even though it skips Pi installation.
+- **Retry:** If setup fails, fix the cause and rerun `run` or `shell` with the variable enabled. They retry pending setup even if Pi is already installed. You can also use `pi-sandbox secret set github` directly.
+- **Refresh:** Ordinary launches do not rotate credentials. After changing your host login, run `pi-sandbox secret set github`. An explicit `sync` or `--sync` with the variable enabled also reads the login again.
+- **Remove:** `pi-sandbox secret remove github` removes this VM’s credential and cancels retries without revoking the host login. Ordinary launches respect removal. Unsetting the variable alone does not remove access, but keeps sync or VM recreation from granting it again.
+
+Microsandbox stores the credential on the host. The guest receives a `GH_TOKEN` **placeholder**, not the token. Substitution is limited to the Authorization header over verified TLS to `api.github.com` and `github.com`, including Git Basic authentication. **Guest tools can still act as your GitHub account.**
+
+The SDK uses the OS credential store by default. On a headless host without a keyring service, use `MSB_SECRET_STORE=file` consistently to use owner-private **unencrypted** host files instead. Never put host tokens in guest environment configuration, project files or Pi sync paths.
+
+## Building and testing
+
+Use Go 1.22+ with CGO enabled and a native C compiler. The test suite also uses Git. From the repository root:
+
+```sh
+go build -o bin/pi-sandbox ./cmd/pi-sandbox     # Development
+go test ./...
+go vet ./...
+
+go run ./cmd/bundle                            # Fetch and verify the native pair
+go test -tags bundled ./...
+go build -trimpath -tags bundled -o bin/pi-sandbox ./cmd/pi-sandbox
+```
+
+Use an `.exe` output name on Windows. The SDK and runtime are pinned to **v0.8.7**. Development builds use the SDK's `EnsureRuntime` for automatic provisioning. The distribution tool downloads the matching executable and firmware from the upstream GitHub release and checks both against [pinned SHA-256 digests](internal/release/assets.go). The `bundled` build embeds those files alongside the SDK's FFI library. It verifies and atomically extracts the pair on first use, repairs damaged cache files from embedded bytes and fails closed on verification errors. It never downloads a runtime.
+
+Runtime files live in `~/.pi-sandbox/runtime/v<version>/<os>-<arch>/`. SDK state, sandboxes, images and volumes use the independent `~/.pi-sandbox/state/` directory. Updating the executable does not select a new sandbox database. To upgrade Microsandbox, update the Go SDK and matching core pin, review and replace the platform digests, then test both build modes.
+
+### Test suites
+
+**Portable** — `go test ./...` runs on Linux, macOS and Windows with the toolchain above and Git. No VM is required. Symlink tests skip without permission (Windows may need Developer Mode). Platform and filesystem-specific cases run only where applicable.
+
+**Linux guest scripts** — `go test -tags integration ./...` also needs Bash, GNU tar, `flock` and GNU coreutils. Network installers are simulated; no VM or host Pi is required. npm pin verification skips without Node.js, and the extension dependency test skips without Node.js or npm. CI uses Node.js 24.
+
+**Live Linux VM** — Requires read/write KVM access, OCI registry access and assets from `go run ./cmd/bundle`. The test exercises guest execution, idle shutdown, volume retention and credential placeholders. Missing VM prerequisites cause failures, not skips.
+
+```sh
+go test -timeout 8m -tags 'bundled live' ./internal/engine -run '^TestLive$'
+```
+
+## Releases
+
+Pushing a semantic version tag triggers the [release workflow](.github/workflows/release.yml). It tests and builds native bundled executables, generates SHA-256 checksums and prepares a draft for manual review. It does not publish automatically.
+
+## Uninstallation
+
+Before removing the launcher, stop your VMs. Run `pi-sandbox remove --volumes` for each project and slot whose data you want to delete. Inspect `pi-sandbox volumes` for any retained sensitive data.
+
+To undo the installation above, remove the launcher and, optionally, your YAML overrides. Check the configuration directory first if you customized it.
+
+**Linux and macOS**
+
+```sh
+rm "$HOME/.local/bin/pi-sandbox"
+# Optional:
+config="${PI_SANDBOX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox}"
+rm -i "$config/sandbox.yaml" "$config/sync.yaml"
+```
+
+**Windows (PowerShell)**
+
+```powershell
+Remove-Item "$HOME\.local\bin\pi-sandbox.exe"
+# Optional:
+$config = "$HOME\.config\pi-sandbox"
+if ($env:XDG_CONFIG_HOME) { $config = "$env:XDG_CONFIG_HOME\pi-sandbox" }
+if ($env:PI_SANDBOX_CONFIG) { $config = $env:PI_SANDBOX_CONFIG }
+Remove-Item -LiteralPath "$config\sandbox.yaml", "$config\sync.yaml" -Confirm
+```
+
+You can delete `~/.pi-sandbox/runtime` after stopping all VMs. Do not delete `~/.pi-sandbox/state` unless you intend to lose all saved sandboxes and volumes.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Microsandbox is distributed under [Apache-2.0](https://github.com/superradcompany/microsandbox/blob/v0.8.7/LICENSE).

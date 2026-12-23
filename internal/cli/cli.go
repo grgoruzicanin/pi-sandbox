@@ -3,10 +3,12 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
 
+	"github.com/grgoruzicanin/pi-sandbox/internal/engine"
 	"github.com/grgoruzicanin/pi-sandbox/internal/sandbox"
 )
 
@@ -20,8 +22,11 @@ const (
 	actionSync    = "sync"
 	actionShell   = "shell"
 	actionStop    = "stop"
-	actionRemove  = "rm"
-	actionSBX     = "sbx"
+	actionRemove  = "remove"
+	actionExec    = "exec"
+	actionVolumes = "volumes"
+	actionVolume  = "volume"
+	actionSecret  = "secret"
 )
 
 const syncHelp = `Sync replaces the sandbox's Pi installation, configuration, packages and saved
@@ -39,11 +44,14 @@ Everything after -- goes directly to Pi. Example: pi-sandbox -- --continue
 ` + syncHelp},
 	{actionShell, "shell [DIRECTORY]", "Open Bash in the sandbox, installing Pi on first use."},
 	{actionStop, "stop [DIRECTORY]", "Stop the sandbox without removing it."},
-	{actionRemove, "rm [--volumes] [-f | --force] [DIRECTORY]", `Remove the sandbox but keep its volumes by default.
+	{actionRemove, "remove [--volumes] [-f | --force] [DIRECTORY]", `Remove the sandbox but keep its volumes by default.
 Volumes retain credentials, configuration, packages and Pi sessions.
 --volumes permanently deletes all of them.
 -f, --force skips all removal prompts and can remove a sandbox in use.`},
-	{actionSBX, "sbx [ARG...]", "Run sbx directly, passing all remaining arguments unchanged."},
+	{actionExec, "exec [DIRECTORY] -- COMMAND [ARG...]", "Execute in the guest without installing or checking Pi."},
+	{actionVolumes, "volumes", "List named volumes, including retained volumes."},
+	{actionVolume, "volume rm [-f | --force] NAME", "Permanently delete a named volume."},
+	{actionSecret, "secret set|remove github [DIRECTORY]", "Provision or remove a sandbox credential. Adding a credential may restart the sandbox."},
 	{actionVersion, "version | --version", "Print the launcher version."},
 	{actionHelp, "help [COMMAND] | --help | -h", "Show general or command-specific help."},
 }
@@ -68,18 +76,20 @@ func showHelp(topic string) error {
 DIRECTORY defaults to the current directory. Use ./stop for a directory named stop.
 Everything after -- goes directly to Pi. Example: pi-sandbox -- --continue
 ` + syncHelp + `
-rm retains sensitive data. rm --volumes permanently deletes all Pi state and sessions.
+remove retains sensitive data. remove --volumes permanently deletes all Pi state and sessions.
 Use pi-sandbox help COMMAND for details.
-Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_KIT, PI_SANDBOX_SYNC_GH`)
+Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_CONFIG,
+PI_SANDBOX_IDLE_TIMEOUT, PI_SANDBOX_SYNC_GIT, PI_SANDBOX_SYNC_GH`)
 	return nil
 }
 
 type options struct {
-	action, directory string
-	helpTopic         string
-	syncBeforeLaunch  bool
-	volumes, force    bool
-	piArgs            []string
+	action, directory   string
+	helpTopic           string
+	syncBeforeLaunch    bool
+	volumes, force      bool
+	piArgs              []string
+	operation, resource string
 }
 
 func parse(args []string) (options, error) {
@@ -95,9 +105,34 @@ func parse(args []string) (options, error) {
 				o.action = actionVersion
 			}
 			return o, nil
-		case actionRun, actionName, actionSync, actionShell, actionStop, actionRemove, actionHelp, actionVersion:
+		case actionRun, actionName, actionSync, actionShell, actionStop, actionRemove, actionHelp, actionVersion, actionExec, actionSecret, actionVolume, actionVolumes:
 			o.action, args = args[0], args[1:]
 		}
+	}
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") && o.action != actionVersion {
+		o.helpTopic, o.action = o.action, actionHelp
+		return o, nil
+	}
+	switch o.action {
+	case actionVolumes:
+		if len(args) != 0 {
+			return o, fmt.Errorf("usage: pi-sandbox volumes")
+		}
+	case actionVolume:
+		if len(args) == 3 && (args[1] == "-f" || args[1] == "--force") {
+			o.force = true
+			args = []string{args[0], args[2]}
+		}
+		if len(args) != 2 || args[0] != "rm" || args[1] == "" || strings.HasPrefix(args[1], "-") {
+			return o, fmt.Errorf("usage: pi-sandbox volume rm [-f] NAME")
+		}
+		o.resource = args[1]
+		return o, nil
+	case actionSecret:
+		if len(args) < 2 || (args[0] != "set" && args[0] != "remove") {
+			return o, fmt.Errorf("usage: pi-sandbox secret set|remove PROVIDER [DIRECTORY]")
+		}
+		o.operation, o.resource, args = args[0], args[1], args[2:]
 	}
 flags:
 	for len(args) > 0 {
@@ -125,6 +160,9 @@ flags:
 		args = args[1:]
 	}
 	if len(args) == 0 {
+		if o.action == actionExec {
+			return o, fmt.Errorf("expected -- COMMAND")
+		}
 		return o, nil
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -132,11 +170,11 @@ flags:
 		return o, nil
 	}
 	if args[0] == "--" {
-		if o.action != actionRun {
+		if o.action != actionRun && o.action != actionExec {
 			return o, fmt.Errorf("%s does not accept Pi arguments.\n%s", o.action, helpHint)
 		}
-		if len(args) == 1 {
-			return o, fmt.Errorf("expected at least one Pi argument after --")
+		if len(args) == 1 || (o.action == actionExec && args[1] == "") {
+			return o, fmt.Errorf("expected an argument after --")
 		}
 		o.piArgs = args[1:]
 		return o, nil
@@ -152,14 +190,15 @@ flags:
 }
 
 func Run(args []string) error {
-	if len(args) > 0 && args[0] == actionSBX {
-		return sandbox.RunSBX(args[1:]...)
-	}
 	o, err := parse(args)
 	if err != nil {
 		return err
 	}
 	switch o.action {
+	case actionVolumes:
+		return engine.ListVolumes(os.Stdout)
+	case actionVolume:
+		return sandbox.RemoveVolume(o.resource, o.force)
 	case actionHelp:
 		return showHelp(o.helpTopic)
 	case actionVersion:
@@ -178,7 +217,12 @@ func Run(args []string) error {
 		}
 		return err
 	}
+	defer s.Close()
 	switch o.action {
+	case actionExec:
+		return s.Exec(o.piArgs)
+	case actionSecret:
+		return s.Secret(o.resource, o.operation == "remove")
 	case actionName:
 		fmt.Println(s.Name())
 		return nil

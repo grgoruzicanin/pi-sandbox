@@ -78,9 +78,13 @@ func TestParse(t *testing.T) {
 		{[]string{"shell"}, options{action: "shell", directory: "."}},
 		{[]string{"stop"}, options{action: "stop", directory: "."}},
 		{[]string{"./stop"}, options{action: "run", directory: "./stop"}},
-		{[]string{"rm"}, options{action: "rm", directory: "."}},
-		{[]string{"rm", "--volumes", "repo"}, options{action: "rm", directory: "repo", volumes: true}},
-		{[]string{"rm", "-f", "--volumes", "repo"}, options{action: "rm", directory: "repo", volumes: true, force: true}},
+		{[]string{"remove"}, options{action: "remove", directory: "."}},
+		{[]string{"remove", "--volumes", "repo"}, options{action: "remove", directory: "repo", volumes: true}},
+		{[]string{"remove", "-f", "--volumes", "repo"}, options{action: "remove", directory: "repo", volumes: true, force: true}},
+		{[]string{"exec", "repo", "--", "echo", "a b", "--", ""}, options{action: "exec", directory: "repo", piArgs: []string{"echo", "a b", "--", ""}}},
+		{[]string{"secret", "remove", "github"}, options{action: "secret", directory: ".", operation: "remove", resource: "github"}},
+		{[]string{"volume", "rm", "-f", "test"}, options{action: "volume", directory: ".", force: true, resource: "test"}},
+		{[]string{"volumes"}, options{action: "volumes", directory: "."}},
 	} {
 		got, err := parse(tc.args)
 		if err != nil || !reflect.DeepEqual(got, tc.want) {
@@ -90,13 +94,14 @@ func TestParse(t *testing.T) {
 	for _, args := range [][]string{
 		{"--version", "."}, {"--version", "--", "x"}, {"--version", "--help"},
 		{"--help", "."}, {"--continue"}, {"a", "b"}, {"shell", "--", "x"},
-		{"sync", "--", "x"}, {"rm", ".", "--volumes"}, {"--volumes"},
+		{"sync", "--", "x"}, {"remove", ".", "--volumes"}, {"--volumes"},
+		{"exec"}, {"exec", "--"}, {"exec", "--", ""}, {"volume", "rm"}, {"volumes", "repo"}, {"secret", "remove"},
 		{"--"},
 		{"stop", "--volumes"}, {"name", "--sync"},
-		{"run", "--force"}, {"stop", "-f"}, {"rm", "--force", "-f"},
-		{"version", "repo"}, {"help", "rm", "extra"},
-		{"help", "rm", "--help"}, {"help", "unknown", "-h"},
-		{"--name"}, {"--sync-only"}, {"--shell"}, {"--stop"}, {"--rm"},
+		{"run", "--force"}, {"stop", "-f"}, {"remove", "--force", "-f"},
+		{"version", "repo"}, {"help", "remove", "extra"},
+		{"help", "remove", "--help"}, {"help", "unknown", "-h"},
+		{"--name"}, {"--sync-only"}, {"--shell"}, {"--stop"}, {"--remove"},
 	} {
 		if _, err := parse(args); err == nil {
 			t.Errorf("accepted %q", args)

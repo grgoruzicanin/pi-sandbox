@@ -1,159 +1,44 @@
+// Package sandbox coordinates Pi installation and sessions on a guest.
 package sandbox
 
 import (
 	_ "embed"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"slices"
 	"strings"
+
+	"github.com/grgoruzicanin/pi-sandbox/internal/engine"
 )
+
+type guest interface {
+	Open(initialize func() error) (bool, error)
+	Close()
+	Stop() error
+	Remove(bool) error
+	Run(io.Reader, io.Writer, ...string) error
+	Session([]string) error
+	WithSecretLock(func() error) error
+	Secret(engine.Credential) error
+	SecretState(string) (engine.SecretState, error)
+	SetSecretPending(string, bool) error
+	RemoveSecret(string) error
+}
 
 type Sandbox struct {
-	name, project, home, kit string
-	syncGH                   bool
+	name, project, home, config string
+	syncGH                      bool
+	guest                       guest
 }
 
-const guestHome = "/home/agent/.pi"
+const guestHome = "/home/node/.pi"
 
-// Executable names used by the launcher, independent of its public subcommands.
-const (
-	sbxCLI  = "sbx"
-	gitCLI  = "git"
-	ghCLI   = "gh"
-	piCLI   = "pi"
-	bashCLI = "bash"
-)
+//go:embed defaults/sandbox.yaml
+var defaultEnvironment []byte
 
-func require(command string) error {
-	if _, err := exec.LookPath(command); err != nil {
-		return fmt.Errorf("Missing required command: %s", command)
-	}
-	return nil
-}
-
-func sbx(args ...string) *exec.Cmd {
-	cmd := exec.Command(sbxCLI, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd
-}
-
-func output(args ...string) (string, error) {
-	cmd := sbx(args...)
-	cmd.Stdout = nil
-	out, err := cmd.Output()
-	return strings.TrimRight(string(out), "\n"), err
-}
-
-func (s *Sandbox) Name() string {
-	return s.name
-}
-
-func (s *Sandbox) Launch(forceSync bool, args []string) error {
-	if err := s.prepare(forceSync); err != nil {
-		return err
-	}
-	return execSBX(append([]string{"run", "--name", s.name, "--"}, args...)...)
-}
-
-func (s *Sandbox) Shell() error {
-	if err := s.prepare(false); err != nil {
-		return err
-	}
-	return execSBX("exec", "-it", s.name, bashCLI)
-}
-
-func (s *Sandbox) Sync() error {
-	return s.prepare(true)
-}
-
-// RunSBX forwards arguments without selecting or preparing a sandbox.
-func RunSBX(args ...string) error {
-	if err := require(sbxCLI); err != nil {
-		return err
-	}
-	return execSBX(args...)
-}
-
-func (s *Sandbox) Stop() error {
-	return RunSBX("stop", s.name)
-}
-
-func (s *Sandbox) Remove(volumes, force bool) error {
-	if err := require(sbxCLI); err != nil {
-		return err
-	}
-	rm := []string{"rm"}
-	if force {
-		rm = append(rm, "--force")
-	}
-	removeSandbox := append(rm, s.name)
-	if !volumes {
-		fmt.Fprintln(os.Stderr, "Retained volumes keep Pi credentials, configuration, packages and sessions.")
-		return execSBX(removeSandbox...)
-	}
-	list, err := output("volume", "ls", "-q", "--sandbox", s.name)
-	if err != nil {
-		return err
-	}
-	if !force {
-		fmt.Fprintln(os.Stderr, "Deleting volumes permanently removes Pi credentials, configuration, packages and sessions.")
-	}
-	if err := sbx(removeSandbox...).Run(); err != nil || list == "" {
-		return err
-	}
-	removeVolumes := append([]string{"volume"}, rm...)
-	return execSBX(append(removeVolumes, strings.Split(list, "\n")...)...)
-}
-
-func readableFile(path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("Not a regular file: %s", path)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	return f.Close()
-}
-
-func (s *Sandbox) checkLaunch() error {
-	if err := require(sbxCLI); err != nil {
-		return err
-	}
-	if err := require(gitCLI); err != nil {
-		return err
-	}
-	// Non-repositories are allowed. Never widen a mount to reach Git metadata.
-	if out, err := exec.Command(gitCLI, "-C", s.project, "rev-parse", "--absolute-git-dir").Output(); err == nil {
-		dir := filepath.Clean(filepath.FromSlash(strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r")))
-		if !within(s.project, dir) {
-			return fmt.Errorf("Git metadata is outside the selected directory: %s\nUse the main repository root or a standalone clone instead.", dir)
-		}
-	}
-	return nil
-}
-
-func (s *Sandbox) create() error {
-	if s.syncGH {
-		if err := require(ghCLI); err != nil {
-			return err
-		}
-	}
-	if err := readableFile(filepath.Join(s.kit, "kit.yaml")); err != nil {
-		return err
-	}
-	args := []string{"create", "--name", s.name, "--skills", "off", "--static-mcp", "none"}
-	if image := os.Getenv("PI_SANDBOX_IMAGE"); image != "" {
-		args = append(args, "--kit-arg", "image="+image, "--pull", "never")
-	}
-	return sbx(append(args, s.kit, s.project)...).Run()
-}
+//go:embed defaults/sync.yaml
+var defaultSync []byte
 
 //go:embed guest/status.sh
 var statusScript string
@@ -161,78 +46,130 @@ var statusScript string
 //go:embed guest/install.sh
 var installScript string
 
-func (s Sandbox) prepare(forceSync bool) error {
-	if err := s.checkLaunch(); err != nil {
+func (s *Sandbox) volumes() []engine.Volume {
+	return []engine.Volume{
+		{Name: s.name + "-agent", Path: guestHome, QuotaMiB: 4096},
+		{Name: s.name + "-sessions", Path: guestHome + "-sessions", QuotaMiB: 2048},
+	}
+}
+
+func (s *Sandbox) Name() string { return s.name }
+func (s *Sandbox) Close()       { s.guest.Close() }
+func (s *Sandbox) Stop() error  { return s.guest.Stop() }
+func (s *Sandbox) Launch(sync bool, args []string) error {
+	if err := s.prepare(sync); err != nil {
 		return err
 	}
-	list, err := output("ls", "-q")
+	return s.guest.Session(append([]string{guestHome + "/agent/bin/pi"}, args...))
+}
+func (s *Sandbox) Shell() error {
+	if err := s.prepare(false); err != nil {
+		return err
+	}
+	return s.guest.Session([]string{"bash"})
+}
+func (s *Sandbox) Sync() error { return s.prepare(true) }
+
+// Exec bypasses installation checks, including for manual recovery.
+func (s *Sandbox) Exec(args []string) error {
+	created, err := s.open()
 	if err != nil {
 		return err
 	}
-	exists := slices.Contains(strings.Split(list, "\n"), s.name)
-	if !exists || forceSync {
-		// Resolve before any Join cleans ".."; keep the result local to this launch.
-		s.kit, err = resolve(s.kit)
-		if err != nil {
+	if created && s.syncGH {
+		if err := s.provision("github", provisionInitial); err != nil {
 			return err
 		}
 	}
-	if forceSync {
-		return s.syncPi(exists)
+	return s.guest.Session(args)
+}
+
+func confirm(prompt string) bool {
+	fmt.Fprint(os.Stderr, prompt+" [y/N] ")
+	var answer string
+	fmt.Fscanln(os.Stdin, &answer)
+	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
+}
+
+func RemoveVolume(name string, force bool) error {
+	if !force && !confirm("Permanently delete volume "+name+"?") {
+		return nil
 	}
-	if !exists {
-		if err := s.create(); err != nil {
-			return err
-		}
+	return engine.RemoveVolume(name)
+}
+
+func (s *Sandbox) Remove(volumes, force bool) error {
+	if !force && !confirm("Remove sandbox "+s.name+"?") {
+		return nil
 	}
-	// A new sandbox may have reattached a complete installation.
-	status, err := output("exec", s.name, bashCLI, "-c", statusScript, bashCLI, guestHome)
-	if err != nil {
+	if err := s.guest.Remove(force); err != nil {
 		return err
 	}
-	switch status {
-	case "installed":
-		if exists {
-			return nil
-		}
-	case "missing", "installed-github-pending":
-	case "damaged":
-		return fmt.Errorf("Pi installation is damaged or incomplete. Inspect ~/.pi and any .pi-seed.* recovery directories with 'sbx exec -it %s bash' before repairing it.", s.name)
-	default:
-		return fmt.Errorf("Unexpected Pi installation status from sandbox: %s", s.name)
+	if !volumes || (!force && !confirm("Permanently delete credentials, configuration, packages and sessions?")) {
+		fmt.Fprintln(os.Stderr, "Retained volumes keep Pi credentials, configuration, packages and sessions.")
+		return nil
 	}
-	if s.syncGH {
-		if err := s.syncGitHub(); err != nil {
+	for _, v := range s.volumes() {
+		if err := RemoveVolume(v.Name, true); err != nil {
 			return err
 		}
-	}
-	if status == "missing" {
-		return sbx("exec", s.name, bashCLI, "-c", installScript, bashCLI, guestHome).Run()
 	}
 	return nil
 }
 
-func (s *Sandbox) syncGitHub() error {
-	if err := sbx("exec", s.name, bashCLI, "-c", statusScript, bashCLI, guestHome, "--begin-github").Run(); err != nil {
+func (s *Sandbox) run(args ...string) error { return s.guest.Run(nil, os.Stderr, args...) }
+
+func (s *Sandbox) open() (bool, error) {
+	return s.guest.Open(s.initGit)
+}
+
+func (s *Sandbox) initGit() error {
+	if os.Getenv("PI_SANDBOX_SYNC_GIT") == "0" {
+		return nil
+	}
+	for _, key := range []string{"user.name", "user.email"} {
+		value, err := exec.Command("git", "-C", s.project, "config", "--get", key).Output()
+		if err != nil {
+			continue
+		}
+		if err := s.run("git", "config", "--global", key, strings.TrimRight(string(value), "\r\n")); err != nil {
+			return fmt.Errorf("configure guest Git %s: %w", key, err)
+		}
+	}
+	return nil
+}
+
+func (s *Sandbox) prepare(sync bool) error {
+	if sync {
+		return s.syncPi()
+	}
+	created, err := s.open()
+	if err != nil {
 		return err
 	}
-	if err := require(ghCLI); err != nil {
+	var status strings.Builder
+	if err := s.guest.Run(nil, &status, "bash", "-c", statusScript, "bash", guestHome); err != nil {
 		return err
 	}
-	check := sbx("exec", s.name, ghCLI, "--version")
-	check.Stdout = nil
-	if err := check.Run(); err != nil {
-		return fmt.Errorf("GitHub sync requires %s in the sandbox.", ghCLI)
+	state := strings.TrimSpace(status.String())
+	switch state {
+	case "installed", "missing":
+	case "damaged":
+		return fmt.Errorf("Pi installation is damaged or incomplete. Inspect ~/.pi and .pi-seed.* recovery directories with 'pi-sandbox exec -- bash' before repairing it.")
+	default:
+		return fmt.Errorf("unexpected Pi installation status: %q", state)
 	}
-	// The proxy resolves the saved login on the host, not in the sandbox.
-	if err := sbx("secret", "set", "github", "--sandbox", s.name, "--force", "--command", githubCredentialCommand()).Run(); err != nil {
-		return err
+	if s.syncGH {
+		mode := provisionRetry
+		if created || state == "missing" {
+			mode = provisionInitial
+		}
+		if err := s.provision("github", mode); err != nil {
+			return err
+		}
 	}
-	if err := sbx("exec", s.name, ghCLI, "api", "user", "--silent").Run(); err != nil {
-		return err
+	if state == "missing" {
+		return s.run("bash", "-c", installScript, "bash", guestHome)
 	}
-	if err := sbx("exec", s.name, ghCLI, "auth", "setup-git", "--hostname", "github.com").Run(); err != nil {
-		return err
-	}
-	return sbx("exec", s.name, bashCLI, "-c", statusScript, bashCLI, guestHome, "--finish-github").Run()
+	return nil
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/grgoruzicanin/pi-sandbox/internal/config"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -27,11 +28,19 @@ type syncConfig struct {
 	RequiredPaths []string `yaml:"required_paths"`
 }
 
-func readSyncConfig(file string) (*syncConfig, error) {
-	if err := readableFile(file); err != nil {
-		return nil, err
+func readableFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
 	}
-	data, err := os.ReadFile(file)
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("Not a regular file: %s", path)
+	}
+	return nil
+}
+
+func readSyncConfig(file string) (*syncConfig, error) {
+	data, err := config.ReadOverride(file, defaultSync)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +168,7 @@ func (plan *syncPlan) addPaths(agent, version string, entries []string, required
 	for _, entry := range entries {
 		path := strings.ReplaceAll(entry, "{version}", version)
 		if path == "." || !fs.ValidPath(path) || !filepath.IsLocal(path) || strings.ContainsAny(path, "\\:\x00") {
-			return fmt.Errorf("Invalid kit sync path: %s", entry)
+			return fmt.Errorf("Invalid sync path: %s", entry)
 		}
 		parts := strings.Split(path, "/")
 		switch parts[0] {
@@ -307,8 +316,8 @@ func (p *syncPlan) writeArchive(w io.Writer, agent string) error {
 	return nil
 }
 
-func (s *Sandbox) syncPi(exists bool) error {
-	cfg, err := readSyncConfig(filepath.Join(s.kit, "sync.yaml"))
+func (s *Sandbox) syncPi() error {
+	cfg, err := readSyncConfig(s.config + filepath.FromSlash("/sync.yaml"))
 	if err != nil {
 		return err
 	}
@@ -344,22 +353,18 @@ func (s *Sandbox) syncPi(exists bool) error {
 	if _, err := archive.Seek(0, 0); err != nil {
 		return err
 	}
-	if !exists {
-		if err := s.create(); err != nil {
-			return err
-		}
+	if _, err := s.open(); err != nil {
+		return err
 	}
-	if err := sbx("exec", s.name, bashCLI, "-c", installScript, bashCLI, guestHome, "--check-idle").Run(); err != nil {
+	if err := s.run("bash", "-c", installScript, "bash", guestHome, "--check-idle"); err != nil {
 		return err
 	}
 	// The guest may need GitHub HTTPS credentials to fetch private packages.
 	if s.syncGH {
-		if err := s.syncGitHub(); err != nil {
+		if err := s.provision("github", provisionExplicit); err != nil {
 			return err
 		}
 	}
-	args := []string{"exec", "-i", s.name, bashCLI, "-c", installScript, bashCLI, guestHome, version}
-	install := sbx(append(args, packages...)...)
-	install.Stdin = archive
-	return install.Run()
+	args := []string{"bash", "-c", installScript, "bash", guestHome, version}
+	return s.guest.Run(archive, os.Stderr, append(args, packages...)...)
 }

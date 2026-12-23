@@ -8,20 +8,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/grgoruzicanin/pi-sandbox/internal/engine"
 )
 
 var ErrProjectNotFound = errors.New("project directory not found")
 
 func New(directory string) (*Sandbox, error) {
-	home, err := os.UserHomeDir()
+	state, err := engine.StorageRoot()
 	if err != nil {
 		return nil, err
 	}
-	// Resolve once before mount checks or Join can clean symlink/.. components.
-	home, err = resolve(home)
-	if err != nil {
-		return nil, err
-	}
+	home := filepath.Dir(state)
 	project, err := projectPath(directory, home)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w: %w", ErrProjectNotFound, err)
@@ -29,15 +27,40 @@ func New(directory string) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Preserve XDG_CONFIG_HOME until prepare resolves the kit path.
-	config := env("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	return &Sandbox{
-		name:    sandboxName(project, env("PI_SANDBOX_SLOT", "main")),
+	// Ancestors of the private root are already covered by the home guard.
+	private, err := os.Stat(state)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if private != nil {
+		protected, err := within(private, project)
+		if err != nil {
+			return nil, err
+		}
+		if protected {
+			return nil, errors.New("Refusing to mount private sandbox state.")
+		}
+	}
+	config := env("PI_SANDBOX_CONFIG", env("XDG_CONFIG_HOME", filepath.Join(home, ".config"))+filepath.FromSlash("/pi-sandbox"))
+	name := sandboxName(project, env("PI_SANDBOX_SLOT", "main"))
+	s := &Sandbox{
+		name:    name,
 		project: project,
 		home:    home,
-		kit:     env("PI_SANDBOX_KIT", config+filepath.FromSlash("/pi-sandbox/kit")),
+		config:  config,
 		syncGH:  os.Getenv("PI_SANDBOX_SYNC_GH") == "1",
-	}, nil
+	}
+	s.guest = &engine.Machine{
+		Name: name, Project: project, ConfigFile: config + filepath.FromSlash("/sandbox.yaml"),
+		DefaultConfig: defaultEnvironment, Volumes: s.volumes(),
+		Env: map[string]string{
+			"HOME":                        "/home/node",
+			"PI_CODING_AGENT_DIR":         guestHome + "/agent",
+			"PI_CODING_AGENT_SESSION_DIR": guestHome + "-sessions",
+			"PATH":                        guestHome + "/agent/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		},
+	}
+	return s, nil
 }
 
 func env(key, fallback string) string {
@@ -81,20 +104,33 @@ func projectPath(path, resolvedHome string) (string, error) {
 	if !info.IsDir() {
 		return "", fmt.Errorf("Not a directory: %s", project)
 	}
-	if filepath.Dir(project) == project || within(project, resolvedHome) {
+	containsHome, err := within(info, resolvedHome)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Dir(project) == project || containsHome {
 		return "", errors.New("Refusing to mount your home directory or one of its ancestors.")
 	}
 	return project, nil
 }
 
-// within includes the directory itself, without confusing sibling prefixes.
-func within(directory, path string) bool {
-	directory, path = filepath.Clean(directory), filepath.Clean(path)
-	if runtime.GOOS == "windows" {
-		directory, path = strings.ToLower(directory), strings.ToLower(path)
+// Both paths are resolved, but their spelling can still differ on a
+// case-insensitive filesystem. Compare the directory identities instead.
+func within(directory os.FileInfo, path string) (bool, error) {
+	for {
+		info, err := os.Stat(path)
+		if err != nil {
+			return false, err
+		}
+		if os.SameFile(directory, info) {
+			return true, nil
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false, nil
+		}
+		path = parent
 	}
-	rel, err := filepath.Rel(directory, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func sandboxName(project, slot string) string {

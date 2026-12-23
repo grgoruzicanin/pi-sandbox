@@ -20,31 +20,54 @@ func TestSandboxName(t *testing.T) {
 }
 
 func TestPathContainment(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "project")
+	child := filepath.Join(root, "child")
+	if err := os.MkdirAll(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root+"-sibling", 0700); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		path string
 		want bool
 	}{
 		{root, true},
-		{filepath.Join(root, "child"), true},
+		{child, true},
 		{root + "-sibling", false},
 		{filepath.Dir(root), false},
 	} {
-		if got := within(root, tc.path); got != tc.want {
-			t.Errorf("within(%q, %q) = %v, want %v", root, tc.path, got, tc.want)
-		}
-	}
-	if runtime.GOOS == "windows" {
-		if !within(`C:\Users\Agent\repo`, `c:\users\agent\REPO\.git`) {
-			t.Error("Windows containment should ignore path case")
-		}
-		if within(`C:\repo`, `D:\repo\.git`) {
-			t.Error("allowed a different volume")
+		if got, err := within(info, tc.path); err != nil || got != tc.want {
+			t.Errorf("within(%q, %q) = %v, %v; want %v", root, tc.path, got, err, tc.want)
 		}
 	}
 }
 
-func TestDefaultKitResolvesSymlinkBeforeParent(t *testing.T) {
+func TestCaseInsensitiveMountBoundaries(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.MkdirAll(filepath.Join(home, ".pi-sandbox", "state"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(root, "HOME"), filepath.Join(home, ".PI-SANDBOX", "state")} {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			t.Skip("case-sensitive filesystem")
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(path); err == nil {
+			t.Errorf("allowed unsafe mount %q", path)
+		}
+	}
+}
+
+func TestDefaultConfigResolvesSymlinkBeforeParent(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "actual", "child")
 	if err := os.MkdirAll(target, 0700); err != nil {
@@ -55,7 +78,7 @@ func TestDefaultKitResolvesSymlinkBeforeParent(t *testing.T) {
 		t.Skipf("symlinks unavailable (Windows may require Developer Mode): %v", err)
 	}
 	base := link + filepath.FromSlash("/..")
-	t.Setenv("PI_SANDBOX_KIT", "")
+	t.Setenv("PI_SANDBOX_CONFIG", "")
 	for _, tc := range []struct{ name, xdg, config string }{
 		{"xdg", base, filepath.Dir(target)},
 		{"home", "", filepath.Join(filepath.Dir(target), ".config")},
@@ -64,8 +87,8 @@ func TestDefaultKitResolvesSymlinkBeforeParent(t *testing.T) {
 			t.Setenv("HOME", base)
 			t.Setenv("USERPROFILE", base)
 			t.Setenv("XDG_CONFIG_HOME", tc.xdg)
-			kit := filepath.Join(tc.config, "pi-sandbox", "kit")
-			if err := os.MkdirAll(kit, 0700); err != nil {
+			config := filepath.Join(tc.config, "pi-sandbox")
+			if err := os.MkdirAll(config, 0700); err != nil {
 				t.Fatal(err)
 			}
 			s, err := New(target)
@@ -79,12 +102,12 @@ func TestDefaultKitResolvesSymlinkBeforeParent(t *testing.T) {
 			if s.home != wantHome {
 				t.Errorf("host home = %q, want %q", s.home, wantHome)
 			}
-			want, err := filepath.EvalSymlinks(kit)
+			want, err := filepath.EvalSymlinks(config)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := resolve(s.kit); err != nil || got != want {
-				t.Fatalf("resolved kit to %q, %v; want %q", got, err, want)
+			if got, err := resolve(s.config); err != nil || got != want {
+				t.Fatalf("resolved config to %q, %v; want %q", got, err, want)
 			}
 		})
 	}
@@ -124,4 +147,31 @@ func TestMountBoundaries(t *testing.T) {
 			t.Fatalf("resolved link to %q, %v", got, err)
 		}
 	})
+}
+
+func TestPrivateStorageLinks(t *testing.T) {
+	for _, name := range []string{"state", "runtime"} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			root := filepath.Join(home, ".pi-sandbox")
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			project := t.TempDir()
+			private := filepath.Join(project, "private")
+			if err := os.Mkdir(private, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(private, filepath.Join(root, name)); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			for _, path := range []string{project, private} {
+				if _, err := New(path); err == nil {
+					t.Errorf("mounted private %s via %s", name, path)
+				}
+			}
+		})
+	}
 }

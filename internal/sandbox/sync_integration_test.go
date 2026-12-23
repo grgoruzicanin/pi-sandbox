@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/grgoruzicanin/pi-sandbox/internal/engine"
 )
 
 func TestWriteArchiveWithoutHostTools(t *testing.T) {
@@ -117,7 +119,7 @@ func TestSyncPaths(t *testing.T) {
 
 func TestAgentDirConfig(t *testing.T) {
 	root := t.TempDir()
-	s := Sandbox{home: root, kit: root}
+	s := Sandbox{home: root}
 	t.Setenv("PI_CODING_AGENT_DIR", root)
 	file := root + "/sync.yaml"
 	write(t, file, "agent_dir: ~/custom agent  # comment\n")
@@ -132,7 +134,7 @@ func TestAgentDirConfig(t *testing.T) {
 
 func TestUnmanagedHost(t *testing.T) {
 	root := t.TempDir()
-	s := Sandbox{home: root, kit: root}
+	s := Sandbox{home: root}
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	dir, err := s.agentDir("")
 	if err != nil || dir != root+"/.pi/agent" {
@@ -192,31 +194,71 @@ func TestGitPins(t *testing.T) {
 }
 
 // Run the embedded scripts and real tar against a temporary guest tree.
-// Simulate sbx, the guest process list, and network installers.
-const fakeSBX = `#!/usr/bin/env bash
-set -eu
-case "$1" in
-  ls) [[ ! -e "$GUEST" || ${RECREATE:-} ]] || echo test ;;
-  create) mkdir -p "$GUEST" ;;
-  secret) [[ $2 == set && $3 == github ]] && touch "$GUEST/secret" ;;
-  exec)
-    if [[ $3 == gh ]]; then
-      case "$4" in
-        --version) exit 0 ;;
+// Run actual guest scripts against an isolated test directory.
+type scriptGuest struct{ guest }
+
+func (scriptGuest) WithSecretLock(fn func() error) error { return fn() }
+
+func (scriptGuest) Open(func() error) (bool, error) {
+	path := os.Getenv("GUEST")
+	_, err := os.Stat(path)
+	return os.IsNotExist(err) || os.Getenv("RECREATE") != "", os.MkdirAll(path, 0700)
+}
+func (scriptGuest) Secret(c engine.Credential) error {
+	if c.Variable != "GH_TOKEN" || c.Value != "saved-login" {
+		return errors.New("invalid credential")
+	}
+	return os.WriteFile(os.Getenv("GUEST")+"/secret", nil, 0600)
+}
+func (scriptGuest) SecretState(variable string) (engine.SecretState, error) {
+	data, err := os.ReadFile(os.Getenv("GUEST") + "." + variable)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	return engine.SecretState(data), err
+}
+func (scriptGuest) SetSecretPending(variable string, pending bool) error {
+	var state engine.SecretState
+	if pending {
+		state = engine.SecretPending
+	}
+	return os.WriteFile(os.Getenv("GUEST")+"."+variable, []byte(state), 0600)
+}
+func (scriptGuest) RemoveSecret(variable string) error {
+	if err := os.Remove(os.Getenv("GUEST") + "/secret"); err != nil {
+		return err
+	}
+	return os.WriteFile(os.Getenv("GUEST")+"."+variable, []byte(engine.SecretRemoved), 0600)
+}
+func (scriptGuest) Run(in io.Reader, out io.Writer, args ...string) error {
+	path := os.Getenv("GUEST")
+	for i, a := range args {
+		if strings.Contains(a, "saved-login") {
+			return errors.New("raw credential in guest command")
+		}
+		if a == guestHome {
+			args[i] = path
+		} else if strings.HasPrefix(a, "/home/node/") {
+			args[i] = path + strings.TrimPrefix(a, "/home/node")
+		}
+	}
+	if in != nil {
+		if err := os.WriteFile(path+"/received", nil, 0600); err != nil {
+			return err
+		}
+	}
+	if args[0] == "gh" {
+		args = []string{"bash", "-ec", `case "$1" in
         api) test -f "$GUEST/secret"; exit "${GH_API_STATUS:-0}" ;;
-        auth) [[ $5 == setup-git ]]; touch "$GUEST/git-ready"; exit 0 ;;
-      esac
-    fi
-    shift
-    if [[ $1 == -i ]]; then
-      shift
-      touch "$GUEST/received"
-    fi
-    [[ $1 == test && $2 == bash && $3 == -c && $6 == /home/agent/.pi ]] || exit 99
-    HOME="$GUEST" exec bash -c "$4" bash "$GUEST" "${@:7}" ;;
-  *) exit 98 ;;
-esac
-`
+        auth) [[ $2 == setup-git ]]; touch "$GUEST/git-ready" ;;
+        *) exit 99 ;;
+      esac`, "bash", args[1], args[2]}
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = append(os.Environ(), "HOME="+path)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, os.Stderr
+	return cmd.Run()
+}
 
 func TestGuestNPMPinVerification(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -328,14 +370,15 @@ chmod +x node_modules/.bin/pi
 
 func TestPrepare(t *testing.T) {
 	root := t.TempDir()
-	s := Sandbox{name: "test", project: root, home: root + "/home", kit: root + "/kit"}
+	s := Sandbox{name: "test", project: root, home: root + "/home", config: root + "/config", guest: scriptGuest{}}
 	host := s.home + "/custom agent"
 	guest := root + "/guest"
 	node, _ := exec.LookPath("node")
 	npm, _ := exec.LookPath("npm")
 	t.Setenv("GUEST", guest)
 	t.Setenv("PATH", root+"/bin:"+os.Getenv("PATH"))
-	write(t, root+"/bin/sbx", fakeSBX)
+	t.Setenv("PI_SANDBOX_SYNC_GIT", "0")
+	write(t, root+"/bin/gh", "#!/bin/sh\necho saved-login\n")
 	write(t, root+"/bin/pgrep", "#!/bin/sh\nexit \"$PGREP_STATUS\"\n")
 	write(t, root+"/bin/curl", `#!/bin/bash
 set -eu
@@ -380,19 +423,17 @@ chmod +x node_modules/.bin/pi
 	t.Setenv("PGREP_STATUS", "1")
 	t.Setenv("LATEST", "1.10.0")
 	t.Setenv("REAL_NODE", node)
-	write(t, s.kit+"/kit.yaml", "")
 	const agentConfig = "agent_dir: ~/custom agent\n"
 	const defaultConfig = agentConfig + "paths: [settings.json, extensions]\n"
-	write(t, s.kit+"/sync.yaml", defaultConfig)
-	// link/.. resolves to the kit, but lexical cleaning selects root instead.
-	if err := os.Mkdir(s.kit+"/child", 0700); err != nil {
+	write(t, s.config+"/sync.yaml", defaultConfig)
+	// link/.. resolves to config, but lexical cleaning selects root instead.
+	if err := os.Mkdir(s.config+"/child", 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(s.kit+"/child", root+"/link"); err != nil {
+	if err := os.Symlink(s.config+"/child", root+"/link"); err != nil {
 		t.Fatal(err)
 	}
-	s.kit = root + "/link/.."
-	write(t, root+"/kit.yaml", "")
+	s.config = root + "/link/.."
 	write(t, root+"/sync.yaml", "required_paths: [auth.json]\n")
 	// Pi accepts a leading UTF-8 BOM. Pin packages without changing the synced bytes.
 	const old = "\uFEFF" + `{"packages":[{"source":"npm:@scope/pkg@^1","skills":[]}]}`
@@ -446,7 +487,6 @@ chmod +x node_modules/.bin/pi
 		}
 		local := s
 		local.syncGH = true
-		write(t, root+"/bin/gh", "#!/bin/sh\nexit 1\n")
 		t.Setenv("RECREATE", "1")
 		t.Setenv("GH_API_STATUS", "42")
 		var exit *exec.ExitError
@@ -469,13 +509,40 @@ chmod +x node_modules/.bin/pi
 			t.Fatalf("ordinary launch repeated GitHub setup: %v", err)
 		}
 	})
+	for _, initial := range []string{"installed", "missing"} {
+		t.Run("remove after failed GitHub verification/"+initial, func(t *testing.T) {
+			target := root + "/github-remove-" + initial
+			t.Setenv("GUEST", target)
+			if initial == "installed" {
+				if err := s.prepare(false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			local := s
+			local.syncGH = true
+			t.Setenv("GH_API_STATUS", "42")
+			var exit *exec.ExitError
+			if err := local.Secret("github", false); !errors.As(err, &exit) || exit.ExitCode() != 42 {
+				t.Fatalf("expected GitHub API failure: %v", err)
+			}
+			if err := local.Secret("github", true); err != nil {
+				t.Fatal(err)
+			}
+			if err := local.prepare(false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(target + "/secret"); !os.IsNotExist(err) {
+				t.Fatalf("expected credential to stay removed: %v", err)
+			}
+		})
+	}
 	t.Run("standalone then sync then reuse", func(t *testing.T) {
 		target := root + "/standalone"
 		t.Setenv("GUEST", target)
 		t.Setenv("PI_CODING_AGENT_DIR", "invalid-relative-path")
 		local := s
-		local.kit = root + "/standalone-kit"
-		write(t, local.kit+"/kit.yaml", "")
+		local.config = root + "/standalone-config"
+		write(t, local.config+"/sync.yaml", "broken: [\n")
 		write(t, root+"/bin/pi", "#!/bin/sh\ntouch \"$GUEST/host-probed\"\nexit 99\n")
 		if err := local.prepare(true); err == nil || !strings.Contains(err.Error(), "sync.yaml") {
 			t.Fatalf("expected sync config error: %v", err)
@@ -498,10 +565,8 @@ chmod +x node_modules/.bin/pi
 		if err := exec.Command("bash", "-c", installScript, "bash", target).Run(); err == nil {
 			t.Fatal("fresh installer replaced an existing installation")
 		}
-		write(t, local.kit+"/sync.yaml", "broken: [\n")
 		t.Setenv("RECREATE", "1")
 		local.syncGH = true
-		write(t, root+"/bin/gh", "#!/bin/sh\nexit 1\n")
 		if err := local.prepare(false); err != nil {
 			t.Fatal(err)
 		}
@@ -509,7 +574,7 @@ chmod +x node_modules/.bin/pi
 		check("agent/auth.json", "private")
 		t.Setenv("RECREATE", "")
 		local.syncGH = false
-		write(t, local.kit+"/sync.yaml", "agent_dir: ~/later\npaths: [settings.json]\n")
+		write(t, local.config+"/sync.yaml", "agent_dir: ~/later\npaths: [settings.json]\n")
 		write(t, s.home+"/later/install/current-version", "1.8.0")
 		if err := local.prepare(true); err != nil {
 			t.Fatal(err)
@@ -554,8 +619,8 @@ chmod +x node_modules/.bin/pi
 		if _, err := os.Stat(host); !os.IsNotExist(err) {
 			t.Fatalf("expected host agent directory to remain absent, got %v", err)
 		}
-		write(t, root+"/kit/sync.yaml", agentConfig+"required_paths: [auth.json]\n")
-		defer write(t, root+"/kit/sync.yaml", defaultConfig)
+		write(t, root+"/config/sync.yaml", agentConfig+"required_paths: [auth.json]\n")
+		defer write(t, root+"/config/sync.yaml", defaultConfig)
 		if err := s.prepare(true); err == nil || !strings.Contains(err.Error(), "Missing required sync path") {
 			t.Fatalf("expected missing required path, got %v", err)
 		}
@@ -565,7 +630,6 @@ chmod +x node_modules/.bin/pi
 		private := s
 		private.syncGH = true
 		t.Setenv("GUEST", root+"/private-guest")
-		write(t, root+"/bin/gh", "#!/bin/sh\nexit 1\n")
 		initGitPackage(t, host)
 		write(t, host+"/settings.json", `{"packages":["git:github.com/user/plugin"]}`)
 		if err := private.prepare(true); err != nil {
@@ -583,9 +647,8 @@ chmod +x node_modules/.bin/pi
 		t.Setenv("npm_config_offline", "true")
 		t.Setenv("npm_config_cache", root+"/npm-cache")
 		local := s
-		local.kit = root + "/extension-kit"
-		write(t, local.kit+"/kit.yaml", "")
-		write(t, local.kit+"/sync.yaml", "agent_dir: ~/local\npaths: [extensions]\n")
+		local.config = root + "/extension-config"
+		write(t, local.config+"/sync.yaml", "agent_dir: ~/local\npaths: [extensions]\n")
 		write(t, s.home+"/local/install/current-version", "1.0.0\n")
 		ext := s.home + "/local/extensions"
 		write(t, ext+"/package.json", `{"dependencies":{"shared":"file:./fixtures/shared"}}`)
@@ -628,7 +691,7 @@ chmod +x node_modules/.bin/pi
 	t.Run("required path excluded from archive", func(t *testing.T) {
 		target := root + "/excluded-guest"
 		t.Setenv("GUEST", target)
-		write(t, s.kit+"/sync.yaml", agentConfig+"required_paths: [extensions, extensions/binding.node]\n")
+		write(t, s.config+"/sync.yaml", agentConfig+"required_paths: [extensions, extensions/binding.node]\n")
 		if err := s.prepare(true); err == nil || !strings.Contains(err.Error(), "extensions/binding.node") {
 			t.Fatalf("expected missing archive entry, got %v", err)
 		}
@@ -636,7 +699,7 @@ chmod +x node_modules/.bin/pi
 			t.Fatal("sent incomplete archive to guest")
 		}
 	})
-	write(t, s.kit+"/sync.yaml", agentConfig+"required_paths: [settings.json, extensions]\n")
+	write(t, s.config+"/sync.yaml", agentConfig+"required_paths: [settings.json, extensions]\n")
 	if err := s.prepare(true); err != nil {
 		t.Fatal(err)
 	}

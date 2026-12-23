@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Select native Windows ARM compiler
+        if: matrix.os == 'windows-11-arm'
+        shell: bash
+        run: |
+          echo 'CGO_ENABLED=1' >> "$GITHUB_ENV"
+          echo 'CC=clang' >> "$GITHUB_ENV"
+      - run: go run ./cmd/bundle
+      - run: go test -tags bundled ./...
+      - name: Build native distribution
+        shell: bash
+        run: |
+          target="$(go env GOOS)-$(go env GOARCH)"
+          mkdir dist
+          go build -trimpath -tags bundled -o "dist/pi-sandbox-${target}$(go env GOEXE)" ./cmd/pi-sandbox
+          cp "$(go list -m -f '{{.Dir}}' github.com/superradcompany/microsandbox/sdk/go)/LICENSE" dist/Microsandbox-LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-sandbox-${{ matrix.os }}
+          path: dist/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create draft for review
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum pi-sandbox-* > checksums.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes ./*

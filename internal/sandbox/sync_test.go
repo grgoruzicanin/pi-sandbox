@@ -25,6 +25,23 @@ func write(t *testing.T, path, data string) {
 	}
 }
 
+func TestSyncConfigLink(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sync.yaml")
+	if _, err := readSyncConfig(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("selection", file); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := readSyncConfig(file); err == nil {
+		t.Fatal("used defaults for dangling sync.yaml")
+	}
+	write(t, file, "paths: []")
+	if cfg, err := readSyncConfig(file); err != nil || len(cfg.Paths) != 0 {
+		t.Fatalf("linked selection: %+v, %v", cfg, err)
+	}
+}
+
 func TestInvalidSyncConfig(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "sync.yaml")
 	for _, data := range []string{
@@ -59,7 +76,7 @@ func TestBundledConfigExcludesSensitiveFiles(t *testing.T) {
 		write(t, filepath.Join(agent, name), "{}")
 	}
 
-	cfg, err := readSyncConfig(filepath.Join("..", "..", "pi-sandbox-kit", "sync.yaml"))
+	cfg, err := readSyncConfig(filepath.Join(t.TempDir(), "sync.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +342,7 @@ func TestWindowsPiShim(t *testing.T) {
 
 func TestPortableAgentDir(t *testing.T) {
 	root := t.TempDir()
-	s := Sandbox{home: root, kit: root}
+	s := Sandbox{home: root}
 	if got, err := s.agentDir("~/custom agent"); err != nil || got != filepath.Join(root, "custom agent") {
 		t.Fatalf("agent directory: %q, %v", got, err)
 	}
@@ -388,30 +405,34 @@ func TestMissingHostPi(t *testing.T) {
 	}
 }
 
+type transferGuest struct {
+	guest
+	path string
+}
+
+func (g transferGuest) Open(func() error) (bool, error) { return false, nil }
+func (g transferGuest) Run(in io.Reader, _ io.Writer, _ ...string) error {
+	if in == nil {
+		return nil
+	}
+	data, err := io.ReadAll(in)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(g.path, data, 0600)
+}
+
 func TestPortableSyncTransfer(t *testing.T) {
 	root := t.TempDir()
-	bin := filepath.Join(root, "bin")
-	testutil.Command(t, bin, "sbx", `package main
-import ("io"; "os")
-func main() {
-  args := os.Args[1:]
-  if len(args) > 1 && args[0] == "exec" && args[1] == "-i" {
-    file, err := os.Create(os.Getenv("RECEIVED_ARCHIVE"))
-    if err != nil { panic(err) }
-    defer file.Close()
-    if _, err := io.Copy(file, os.Stdin); err != nil { panic(err) }
-  }
-}`)
-	t.Setenv("PATH", bin)
+	t.Setenv("PATH", root)
 	received := filepath.Join(root, "received.tar")
-	t.Setenv("RECEIVED_ARCHIVE", received)
-	s := Sandbox{name: "test", kit: filepath.Join(root, "kit")}
+	s := Sandbox{name: "test", config: root, guest: transferGuest{path: received}}
 	agent := filepath.Join(root, "agent")
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
 	write(t, filepath.Join(agent, "install", "current-version"), "1.2.3")
 	write(t, filepath.Join(agent, "auth.json"), "secret")
-	write(t, filepath.Join(s.kit, "sync.yaml"), "required_paths: [auth.json]\n")
-	if err := s.syncPi(true); err != nil {
+	write(t, filepath.Join(s.config, "sync.yaml"), "required_paths: [auth.json]\n")
+	if err := s.syncPi(); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(received)
@@ -430,8 +451,8 @@ func main() {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(agent, "addon.node"), "excluded")
-	write(t, filepath.Join(s.kit, "sync.yaml"), "required_paths: [auth.json, addon.node]\n")
-	if err := s.syncPi(true); err == nil {
+	write(t, filepath.Join(s.config, "sync.yaml"), "required_paths: [auth.json, addon.node]\n")
+	if err := s.syncPi(); err == nil {
 		t.Fatal("sent archive without required member")
 	}
 	if _, err := os.Stat(received); !os.IsNotExist(err) {
