@@ -31,15 +31,24 @@ func TestLive(t *testing.T) {
 		ConfigFile: filepath.Join(root, "sandbox.yaml"), DefaultConfig: []byte("image: node:24-bookworm-slim\nbuild: touch /ready\n")}
 	initialize := func() error { return nil }
 	created, err := m.Open(initialize)
-	if err != nil || !created {
-		t.Fatalf("create: %v", err)
-	}
 	defer func() {
+		// Destroy removes the native logs, including stderr from a failed boot.
+		if t.Failed() {
+			dir := filepath.Join(root, ".pi-sandbox", "state", "sandboxes", m.Name, "logs")
+			for _, name := range []string{"runtime.log", "kernel.log"} {
+				if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+					t.Logf("%s:\n%s", name, data[max(0, len(data)-8192):])
+				}
+			}
+		}
 		m.Close()
-		if err := m.Remove(true); err != nil {
+		if err := m.Remove(true); err != nil && !msb.IsKind(err, msb.ErrSandboxNotFound) {
 			t.Error(err)
 		}
 	}()
+	if err != nil || !created {
+		t.Fatalf("create: %v", err)
+	}
 	var out bytes.Buffer
 	if err := m.stream(strings.NewReader(strings.Repeat("x\n", 1<<20)), &out,
 		[]string{"sh", "-ec", "exec 0<&-; sleep 1; echo done"}, false); err != nil || out.String() != "done\n" {
