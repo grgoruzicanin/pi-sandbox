@@ -68,6 +68,12 @@ func TestLive(t *testing.T) {
 	if err := m.Remove(false); err != nil {
 		t.Fatal(err)
 	}
+	// A KVM change event can cause udev to reset a temporary user ACL.
+	kvm, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("KVM access after idle shutdown: %v", err)
+	}
+	kvm.Close()
 	failed := errors.New("initialization failed")
 	if _, err := m.Open(func() error { return failed }); !errors.Is(err, failed) {
 		t.Fatalf("initialization: %v", err)

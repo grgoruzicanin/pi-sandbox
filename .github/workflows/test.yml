@@ -35,8 +35,7 @@ jobs:
 
   integration:
     name: Linux guest integration tests
-    # Keep nested KVM on 24.04 while investigating msb aborts on 26.04.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -47,17 +46,17 @@ jobs:
         with:
           node-version: '24'
       - run: go test -tags=integration ./...
-      - name: Enable KVM
-        run: sudo setfacl -m u:"$USER":rw /dev/kvm
       - run: go run ./cmd/bundle
       - name: Exercise the bundled VM, idle lifecycle, credentials and retained volumes
         id: live
-        env:
-          RUST_BACKTRACE: '1'
-        run: go test -count=1 -timeout 8m -tags 'bundled live' ./internal/engine -run '^TestLive$'
+        # udev can reset per-user ACLs on VM creation and destruction.
+        # Keep the runner UID and use the device's group for the whole test.
+        run: |
+          sudo -u "$USER" -g kvm env PATH="$PATH" RUST_BACKTRACE=1 \
+            go test -count=1 -timeout 8m -tags 'bundled live' ./internal/engine -run '^TestLive$'
       - name: Show host virtualization diagnostics
         if: failure() && steps.live.outcome == 'failure'
         run: |
           uname -a
-          ls -l /dev/kvm
+          getfacl /dev/kvm
           sudo journalctl -k -b --no-pager -g 'kvm|msb|out of memory' -n 50
