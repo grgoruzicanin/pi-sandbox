@@ -52,7 +52,7 @@ jobs:
         # udev can reset per-user ACLs on VM creation and destruction.
         # Keep the runner UID and use the device's group for the whole test.
         run: |
-          sudo -u "$USER" -g kvm env PATH="$PATH" RUST_BACKTRACE=1 \
+          sudo runuser -u "$USER" -g kvm -- env PATH="$PATH" RUST_BACKTRACE=1 \
             go test -count=1 -timeout 8m -tags 'bundled live' ./internal/engine -run '^TestLive$'
       - name: Show host virtualization diagnostics
         if: failure() && steps.live.outcome == 'failure'
