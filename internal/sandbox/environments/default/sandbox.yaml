@@ -4,7 +4,8 @@ memory_mib: 4096
 build: |
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    bash ca-certificates curl git gh openssh-client procps ripgrep tar util-linux
+    bash ca-certificates curl fd-find git gh openssh-client procps ripgrep tar util-linux
+  ln -sf /usr/bin/fdfind /usr/local/bin/fd
   rm -rf /var/lib/apt/lists/*
 # Optional native PID 1 configuration:
 # init:
