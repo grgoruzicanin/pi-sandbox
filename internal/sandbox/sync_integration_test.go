@@ -687,6 +687,7 @@ chmod +x node_modules/.bin/pi
 	write(t, host+"/extensions/node_modules/native/x", "")
 	write(t, host+"/extensions/binding.node", "")
 	write(t, host+"/settings.json", old)
+	write(t, host+"/.hidden", "hidden config")
 	write(t, host+"/auth.json", "excluded")
 	t.Run("required path excluded from archive", func(t *testing.T) {
 		target := root + "/excluded-guest"
@@ -699,11 +700,14 @@ chmod +x node_modules/.bin/pi
 			t.Fatal("sent incomplete archive to guest")
 		}
 	})
-	write(t, s.config+"/sync.yaml", agentConfig+"required_paths: [settings.json, extensions]\n")
+	write(t, s.config+"/sync.yaml", agentConfig+"required_paths: [settings.json, extensions, .hidden]\n")
 	if err := s.prepare(true); err != nil {
 		t.Fatal(err)
 	}
 	checkVersions("1.0.0", "1.2.3")
+	if got, err := os.ReadFile(guest + "/agent/.hidden"); err != nil || string(got) != "hidden config" {
+		t.Fatalf("hidden config: got %q, %v", got, err)
+	}
 	for _, path := range []string{"auth.json", "extensions/node_modules", "extensions/binding.node", "npm/node_modules"} {
 		if _, err := os.Stat(guest + "/agent/" + path); !os.IsNotExist(err) {
 			t.Fatalf("unexpected sync: %s", path)

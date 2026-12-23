@@ -63,7 +63,7 @@ trap cleanup EXIT
 trap "exit 1" HUP INT TERM
 
 releases=https://pi.dev/api/installer/releases
-mkdir -m 700 "$stage/config" "$stage/agent"
+mkdir -m 700 "$stage/agent"
 if [[ -z $requested ]]; then
   curl -fsSL --retry 3 "$releases/latest" -o "$stage/latest.json"
   version=$(node -p 'require(process.argv[1]).version' "$stage/latest.json")
@@ -74,7 +74,6 @@ if [[ -z $requested ]]; then
 else
   version=$requested
   shift
-  tar --no-same-owner -xf - -C "$stage/config"
 fi
 
 # The interactive installer always selects latest. Use the same versioned
@@ -125,8 +124,12 @@ EOF
   # Discard temporary declarations made by pi install, not the host filters.
   rm -f settings.json
 ) </dev/null 9<&-
-cp -a "$stage/config/." "$stage/agent/"
-chmod 700 "$stage/agent"
+
+# Only sync supplies an archive on stdin. Apply it after pi install so
+# the host settings replace any temporary package declarations.
+if [[ -n $requested ]]; then
+  tar --no-same-owner -xf - -C "$stage/agent"
+fi
 
 # Rebuild shared and per-extension dependencies for the guest platform.
 # Match Pi's one-level discovery; never run npm through a directory symlink.

@@ -55,6 +55,12 @@ func TestLive(t *testing.T) {
 		t.Fatalf("early stdin close: %q, %v", out.String(), err)
 	}
 	out.Reset()
+	// Sync leaves the archive unread while the package installer runs.
+	if err := m.Run(strings.NewReader(strings.Repeat("x", 2<<20)), &out,
+		"sh", "-ec", "sleep 1 </dev/null; wc -c"); err != nil || strings.TrimSpace(out.String()) != "2097152" {
+		t.Fatalf("delayed stdin read: %q, %v", out.String(), err)
+	}
+	out.Reset()
 	if err := m.Run(strings.NewReader("saved\n"), &out, "sh", "-ec", "test -e /ready; cat > /data/file; sleep 12; cat /data/file"); err != nil || out.String() != "saved\n" {
 		t.Fatalf("attached exec: %q, %v", out.String(), err)
 	}
