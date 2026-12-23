@@ -27,17 +27,17 @@ type guest interface {
 }
 
 type Sandbox struct {
-	name, project, home, config string
-	syncGH                      bool
-	guest                       guest
+	name, project, home, environmentDir string
+	syncGH                              bool
+	guest                               guest
 }
 
 const guestHome = "/home/node/.pi"
 
-//go:embed defaults/sandbox.yaml
+//go:embed environments/default/sandbox.yaml
 var defaultEnvironment []byte
 
-//go:embed defaults/sync.yaml
+//go:embed environments/default/sync.yaml
 var defaultSync []byte
 
 //go:embed guest/status.sh

@@ -370,7 +370,7 @@ chmod +x node_modules/.bin/pi
 
 func TestPrepare(t *testing.T) {
 	root := t.TempDir()
-	s := Sandbox{name: "test", project: root, home: root + "/home", config: root + "/config", guest: scriptGuest{}}
+	s := Sandbox{name: "test", project: root, home: root + "/home", environmentDir: root + "/environment", guest: scriptGuest{}}
 	host := s.home + "/custom agent"
 	guest := root + "/guest"
 	node, _ := exec.LookPath("node")
@@ -425,15 +425,15 @@ chmod +x node_modules/.bin/pi
 	t.Setenv("REAL_NODE", node)
 	const agentConfig = "agent_dir: ~/custom agent\n"
 	const defaultConfig = agentConfig + "paths: [settings.json, extensions]\n"
-	write(t, s.config+"/sync.yaml", defaultConfig)
-	// link/.. resolves to config, but lexical cleaning selects root instead.
-	if err := os.Mkdir(s.config+"/child", 0700); err != nil {
+	write(t, s.environmentDir+"/sync.yaml", defaultConfig)
+	// link/.. resolves to environment, but lexical cleaning selects root instead.
+	if err := os.Mkdir(s.environmentDir+"/child", 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(s.config+"/child", root+"/link"); err != nil {
+	if err := os.Symlink(s.environmentDir+"/child", root+"/link"); err != nil {
 		t.Fatal(err)
 	}
-	s.config = root + "/link/.."
+	s.environmentDir = root + "/link/.."
 	write(t, root+"/sync.yaml", "required_paths: [auth.json]\n")
 	// Pi accepts a leading UTF-8 BOM. Pin packages without changing the synced bytes.
 	const old = "\uFEFF" + `{"packages":[{"source":"npm:@scope/pkg@^1","skills":[]}]}`
@@ -541,8 +541,8 @@ chmod +x node_modules/.bin/pi
 		t.Setenv("GUEST", target)
 		t.Setenv("PI_CODING_AGENT_DIR", "invalid-relative-path")
 		local := s
-		local.config = root + "/standalone-config"
-		write(t, local.config+"/sync.yaml", "broken: [\n")
+		local.environmentDir = root + "/standalone-environment"
+		write(t, local.environmentDir+"/sync.yaml", "broken: [\n")
 		write(t, root+"/bin/pi", "#!/bin/sh\ntouch \"$GUEST/host-probed\"\nexit 99\n")
 		if err := local.prepare(true); err == nil || !strings.Contains(err.Error(), "sync.yaml") {
 			t.Fatalf("expected sync config error: %v", err)
@@ -574,7 +574,7 @@ chmod +x node_modules/.bin/pi
 		check("agent/auth.json", "private")
 		t.Setenv("RECREATE", "")
 		local.syncGH = false
-		write(t, local.config+"/sync.yaml", "agent_dir: ~/later\npaths: [settings.json]\n")
+		write(t, local.environmentDir+"/sync.yaml", "agent_dir: ~/later\npaths: [settings.json]\n")
 		write(t, s.home+"/later/install/current-version", "1.8.0")
 		if err := local.prepare(true); err != nil {
 			t.Fatal(err)
@@ -619,8 +619,8 @@ chmod +x node_modules/.bin/pi
 		if _, err := os.Stat(host); !os.IsNotExist(err) {
 			t.Fatalf("expected host agent directory to remain absent, got %v", err)
 		}
-		write(t, root+"/config/sync.yaml", agentConfig+"required_paths: [auth.json]\n")
-		defer write(t, root+"/config/sync.yaml", defaultConfig)
+		write(t, root+"/environment/sync.yaml", agentConfig+"required_paths: [auth.json]\n")
+		defer write(t, root+"/environment/sync.yaml", defaultConfig)
 		if err := s.prepare(true); err == nil || !strings.Contains(err.Error(), "Missing required sync path") {
 			t.Fatalf("expected missing required path, got %v", err)
 		}
@@ -647,8 +647,8 @@ chmod +x node_modules/.bin/pi
 		t.Setenv("npm_config_offline", "true")
 		t.Setenv("npm_config_cache", root+"/npm-cache")
 		local := s
-		local.config = root + "/extension-config"
-		write(t, local.config+"/sync.yaml", "agent_dir: ~/local\npaths: [extensions]\n")
+		local.environmentDir = root + "/extension-environment"
+		write(t, local.environmentDir+"/sync.yaml", "agent_dir: ~/local\npaths: [extensions]\n")
 		write(t, s.home+"/local/install/current-version", "1.0.0\n")
 		ext := s.home + "/local/extensions"
 		write(t, ext+"/package.json", `{"dependencies":{"shared":"file:./fixtures/shared"}}`)
@@ -692,7 +692,7 @@ chmod +x node_modules/.bin/pi
 	t.Run("required path excluded from archive", func(t *testing.T) {
 		target := root + "/excluded-guest"
 		t.Setenv("GUEST", target)
-		write(t, s.config+"/sync.yaml", agentConfig+"required_paths: [extensions, extensions/binding.node]\n")
+		write(t, s.environmentDir+"/sync.yaml", agentConfig+"required_paths: [extensions, extensions/binding.node]\n")
 		if err := s.prepare(true); err == nil || !strings.Contains(err.Error(), "extensions/binding.node") {
 			t.Fatalf("expected missing archive entry, got %v", err)
 		}
@@ -700,7 +700,7 @@ chmod +x node_modules/.bin/pi
 			t.Fatal("sent incomplete archive to guest")
 		}
 	})
-	write(t, s.config+"/sync.yaml", agentConfig+"required_paths: [settings.json, extensions, .hidden]\n")
+	write(t, s.environmentDir+"/sync.yaml", agentConfig+"required_paths: [settings.json, extensions, .hidden]\n")
 	if err := s.prepare(true); err != nil {
 		t.Fatal(err)
 	}

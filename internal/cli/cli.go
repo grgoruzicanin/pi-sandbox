@@ -78,7 +78,7 @@ Everything after -- goes directly to Pi. Example: pi-sandbox -- --continue
 ` + syncHelp + `
 remove retains sensitive data. remove --volumes permanently deletes all Pi state and sessions.
 Use pi-sandbox help COMMAND for details.
-Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_CONFIG,
+Environment: PI_SANDBOX_SLOT, PI_SANDBOX_IMAGE, PI_SANDBOX_ENVIRONMENT,
 PI_SANDBOX_IDLE_TIMEOUT, PI_SANDBOX_SYNC_GIT, PI_SANDBOX_SYNC_GH`)
 	return nil
 }

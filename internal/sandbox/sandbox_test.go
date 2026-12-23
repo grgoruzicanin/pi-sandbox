@@ -94,10 +94,34 @@ func TestProviderRemoval(t *testing.T) {
 	}
 }
 
+func TestInvalidEnvironmentIsLazy(t *testing.T) {
+	project := t.TempDir()
+	file := filepath.Join(project, "file")
+	write(t, file, "not a directory")
+	t.Setenv("PI_SANDBOX_ENVIRONMENT", filepath.Join(file, "env"))
+	s, err := New(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Name() == "" {
+		t.Fatal("missing sandbox name")
+	}
+	m := s.guest.(*engine.Machine)
+	if m.InitConfig == nil || m.InitConfig() == nil {
+		t.Fatal("VM creation should reject an invalid environment")
+	}
+	if err := s.Sync(); err == nil {
+		t.Fatal("sync accepted an invalid environment")
+	}
+}
+
 func TestProjectStorage(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("PI_SANDBOX_ENVIRONMENT", "")
+	t.Setenv("PI_SANDBOX_SLOT", "main")
 	state := filepath.Join(home, ".pi-sandbox", "state")
 	if err := os.MkdirAll(state, 0700); err != nil {
 		t.Fatal(err)
@@ -111,6 +135,9 @@ func TestProjectStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := s.guest.(*engine.Machine)
+	if _, err := os.Stat(s.environmentDir); !os.IsNotExist(err) {
+		t.Fatalf("expected no environment directory after New, got %v", err)
+	}
 	if len(m.Volumes) != 2 || m.Volumes[0].Name == m.Volumes[1].Name || len(m.DefaultConfig) == 0 {
 		t.Fatal("missing creation defaults")
 	}

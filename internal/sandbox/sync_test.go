@@ -426,12 +426,12 @@ func TestPortableSyncTransfer(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
 	received := filepath.Join(root, "received.tar")
-	s := Sandbox{name: "test", config: root, guest: transferGuest{path: received}}
+	s := Sandbox{name: "test", environmentDir: root, guest: transferGuest{path: received}}
 	agent := filepath.Join(root, "agent")
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
 	write(t, filepath.Join(agent, "install", "current-version"), "1.2.3")
 	write(t, filepath.Join(agent, "auth.json"), "secret")
-	write(t, filepath.Join(s.config, "sync.yaml"), "required_paths: [auth.json]\n")
+	write(t, filepath.Join(s.environmentDir, "sync.yaml"), "required_paths: [auth.json]\n")
 	if err := s.syncPi(); err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +451,7 @@ func TestPortableSyncTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(agent, "addon.node"), "excluded")
-	write(t, filepath.Join(s.config, "sync.yaml"), "required_paths: [auth.json, addon.node]\n")
+	write(t, filepath.Join(s.environmentDir, "sync.yaml"), "required_paths: [auth.json, addon.node]\n")
 	if err := s.syncPi(); err == nil {
 		t.Fatal("sent archive without required member")
 	}

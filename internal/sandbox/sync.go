@@ -317,7 +317,10 @@ func (p *syncPlan) writeArchive(w io.Writer, agent string) error {
 }
 
 func (s *Sandbox) syncPi() error {
-	cfg, err := readSyncConfig(s.config + filepath.FromSlash("/sync.yaml"))
+	if err := s.initEnvironment(); err != nil {
+		return err
+	}
+	cfg, err := readSyncConfig(s.environmentDir + filepath.FromSlash("/sync.yaml"))
 	if err != nil {
 		return err
 	}

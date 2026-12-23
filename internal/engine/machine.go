@@ -26,6 +26,7 @@ type Volume struct {
 type Machine struct {
 	Name, Project, ConfigFile string
 	DefaultConfig             []byte
+	InitConfig                func() error
 	Volumes                   []Volume
 	Env                       map[string]string
 	vm                        *msb.Sandbox
@@ -43,6 +44,11 @@ type environment struct {
 
 func (m *Machine) config() (environment, error) {
 	var cfg environment
+	if m.InitConfig != nil {
+		if err := m.InitConfig(); err != nil {
+			return cfg, err
+		}
+	}
 	data, err := config.ReadOverride(m.ConfigFile, m.DefaultConfig)
 	if err != nil {
 		return cfg, err

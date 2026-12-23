@@ -41,18 +41,19 @@ func New(directory string) (*Sandbox, error) {
 			return nil, errors.New("Refusing to mount private sandbox state.")
 		}
 	}
-	config := env("PI_SANDBOX_CONFIG", env("XDG_CONFIG_HOME", filepath.Join(home, ".config"))+filepath.FromSlash("/pi-sandbox"))
+	xdg := env("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	environmentDir := env("PI_SANDBOX_ENVIRONMENT", xdg+filepath.FromSlash("/pi-sandbox/environments/default"))
 	name := sandboxName(project, env("PI_SANDBOX_SLOT", "main"))
 	s := &Sandbox{
-		name:    name,
-		project: project,
-		home:    home,
-		config:  config,
-		syncGH:  os.Getenv("PI_SANDBOX_SYNC_GH") == "1",
+		name:           name,
+		project:        project,
+		home:           home,
+		environmentDir: environmentDir,
+		syncGH:         os.Getenv("PI_SANDBOX_SYNC_GH") == "1",
 	}
 	s.guest = &engine.Machine{
-		Name: name, Project: project, ConfigFile: config + filepath.FromSlash("/sandbox.yaml"),
-		DefaultConfig: defaultEnvironment, Volumes: s.volumes(),
+		Name: name, Project: project, ConfigFile: environmentDir + filepath.FromSlash("/sandbox.yaml"),
+		DefaultConfig: defaultEnvironment, InitConfig: s.initEnvironment, Volumes: s.volumes(),
 		Env: map[string]string{
 			"HOME":                        "/home/node",
 			"PI_CODING_AGENT_DIR":         guestHome + "/agent",
@@ -61,6 +62,48 @@ func New(directory string) (*Sandbox, error) {
 		},
 	}
 	return s, nil
+}
+
+func (s *Sandbox) initEnvironment() error {
+	if err := seedEnvironment(s.environmentDir); err != nil {
+		return fmt.Errorf("initialize sandbox environment: %w", err)
+	}
+	return nil
+}
+
+func seedEnvironment(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	if err := seedFile(dir, "sandbox.yaml", defaultEnvironment); err != nil {
+		return err
+	}
+	return seedFile(dir, "sync.yaml", defaultSync)
+}
+
+func seedFile(dir, name string, data []byte) error {
+	path := dir + string(filepath.Separator) + name
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return err
+	}
+	// Publish only complete files, without replacing edits or a concurrent launcher's file.
+	f, err := os.CreateTemp(dir, "."+name+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := os.Link(f.Name(), path); !os.IsExist(err) {
+		return err
+	}
+	return nil
 }
 
 func env(key, fallback string) string {

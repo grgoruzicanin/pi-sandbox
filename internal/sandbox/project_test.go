@@ -67,7 +67,7 @@ func TestCaseInsensitiveMountBoundaries(t *testing.T) {
 	}
 }
 
-func TestDefaultConfigResolvesSymlinkBeforeParent(t *testing.T) {
+func TestDefaultEnvironmentResolvesSymlinkBeforeParent(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "actual", "child")
 	if err := os.MkdirAll(target, 0700); err != nil {
@@ -78,7 +78,7 @@ func TestDefaultConfigResolvesSymlinkBeforeParent(t *testing.T) {
 		t.Skipf("symlinks unavailable (Windows may require Developer Mode): %v", err)
 	}
 	base := link + filepath.FromSlash("/..")
-	t.Setenv("PI_SANDBOX_CONFIG", "")
+	t.Setenv("PI_SANDBOX_ENVIRONMENT", "")
 	for _, tc := range []struct{ name, xdg, config string }{
 		{"xdg", base, filepath.Dir(target)},
 		{"home", "", filepath.Join(filepath.Dir(target), ".config")},
@@ -87,10 +87,7 @@ func TestDefaultConfigResolvesSymlinkBeforeParent(t *testing.T) {
 			t.Setenv("HOME", base)
 			t.Setenv("USERPROFILE", base)
 			t.Setenv("XDG_CONFIG_HOME", tc.xdg)
-			config := filepath.Join(tc.config, "pi-sandbox")
-			if err := os.MkdirAll(config, 0700); err != nil {
-				t.Fatal(err)
-			}
+			environmentDir := filepath.Join(tc.config, "pi-sandbox", "environments", "default")
 			s, err := New(target)
 			if err != nil {
 				t.Fatal(err)
@@ -102,15 +99,47 @@ func TestDefaultConfigResolvesSymlinkBeforeParent(t *testing.T) {
 			if s.home != wantHome {
 				t.Errorf("host home = %q, want %q", s.home, wantHome)
 			}
-			want, err := filepath.EvalSymlinks(config)
+			if err := s.initEnvironment(); err != nil {
+				t.Fatal(err)
+			}
+			want, err := filepath.EvalSymlinks(environmentDir)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := resolve(s.config); err != nil || got != want {
-				t.Fatalf("resolved config to %q, %v; want %q", got, err, want)
+			if got, err := resolve(s.environmentDir); err != nil || got != want {
+				t.Fatalf("resolved environment directory to %q, %v; want %q", got, err, want)
 			}
 		})
 	}
+}
+
+func TestEnvironmentDefaults(t *testing.T) {
+	project := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "custom")
+	t.Setenv("PI_SANDBOX_ENVIRONMENT", dir)
+	check := func(environment string) {
+		t.Helper()
+		s, err := New(project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.initEnvironment(); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{"sandbox.yaml": environment, "sync.yaml": string(defaultSync)} {
+			got, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil || string(got) != want {
+				t.Fatalf("unexpected %s: %q, %v", name, got, err)
+			}
+		}
+	}
+	check(string(defaultEnvironment))
+	const custom = "image: custom\n"
+	write(t, filepath.Join(dir, "sandbox.yaml"), custom)
+	if err := os.Remove(filepath.Join(dir, "sync.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	check(custom)
 }
 
 func TestMountBoundaries(t *testing.T) {

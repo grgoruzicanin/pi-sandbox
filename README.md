@@ -160,7 +160,7 @@ Set these on the host before running `pi-sandbox`.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `PI_SANDBOX_SLOT` | `main` | Select a separate VM and pair of volumes for the same project. |
-| `PI_SANDBOX_CONFIG` | `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox` | Choose the directory for `sandbox.yaml` and `sync.yaml` overrides. |
+| `PI_SANDBOX_ENVIRONMENT` | `${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/environments/default` | Path to the environment directory containing `sandbox.yaml` and `sync.yaml`. |
 | `PI_SANDBOX_IMAGE` | `docker.io/library/node:24-bookworm-slim` (bundled) | Override `image` in `sandbox.yaml` at VM creation. The configured build still runs. |
 | `PI_SANDBOX_IDLE_TIMEOUT` | `5m` | Set the idle timeout at VM creation (e.g. `90s`, `1h`, or `0` to disable). |
 | `PI_SANDBOX_SYNC_GIT` | On | Set to `0` to skip importing the host Git name and email at VM creation. |
@@ -168,22 +168,24 @@ Set these on the host before running `pi-sandbox`.
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Choose the host Pi directory for sync unless `sync.yaml` specifies `agent_dir`. |
 | `MSB_SECRET_STORE` | OS credential store | Set to `file` to store credentials in **unencrypted** host files. |
 
-## Sandbox configuration
+## Sandbox environments
 
-The executable includes [sandbox.yaml](internal/sandbox/defaults/sandbox.yaml) and [sync.yaml](internal/sandbox/defaults/sync.yaml). Each override replaces its entire default, and both files reject unknown fields. Use a trusted directory: `sandbox.yaml` can run code and `sync.yaml` selects host files to copy.
+When creating a VM or syncing Pi, `pi-sandbox` fills in missing environment files from the executable. The default environment is:
 
-To customize without a checkout, download either file from the links above at your release tag and save it under its original name. For example, on Linux or macOS, copy the downloaded defaults from `~/Downloads` without overwriting existing overrides:
-
-```sh
-config="${PI_SANDBOX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox}"
-mkdir -p "$config"
-cp -n "$HOME/Downloads/sandbox.yaml" "$config/"
-cp -n "$HOME/Downloads/sync.yaml" "$config/"
+```text
+~/.config/pi-sandbox/environments/default/
+├── sandbox.yaml
+└── sync.yaml
 ```
 
-On Windows, the default is `$HOME\.config\pi-sandbox` unless `XDG_CONFIG_HOME` or `PI_SANDBOX_CONFIG` is set. [Recreate the VM](#idle-shutdown-and-persistent-state) to apply `sandbox.yaml` changes. `sync.yaml` takes effect on the next sync.
+Edit these files in place. Existing files are never overwritten, even on upgrades. Delete either file to restore its bundled default the next time you create a VM or sync Pi.
 
-The default image is `docker.io/library/node:24-bookworm-slim`. `PI_SANDBOX_IMAGE` overrides only `image`; the configured build still runs. For a custom environment, copy the default `sandbox.yaml` and edit it, or use a prepared OCI image:
+- [sandbox.yaml](internal/sandbox/environments/default/sandbox.yaml) defines the VM image and build. [Recreate the VM](#idle-shutdown-and-persistent-state) to apply changes.
+- [sync.yaml](internal/sandbox/environments/default/sync.yaml) selects host files to copy. Changes take effect on the next sync.
+
+Both files reject unknown fields. Use only trusted environments: `sandbox.yaml` can run code. Set `PI_SANDBOX_ENVIRONMENT` to the path of another environment directory. Missing files there are also created automatically. Selecting another environment does not change the project’s slot or create a separate VM.
+
+The default image is `docker.io/library/node:24-bookworm-slim`. `PI_SANDBOX_IMAGE` overrides only `image`; the configured build still runs. For a custom environment, edit `sandbox.yaml` or use a prepared OCI image:
 
 ```yaml
 image: ghcr.io/example/my-pi-image:1
@@ -233,7 +235,7 @@ required_paths:
 
 ### Sensitive files
 
-The [default selection](internal/sandbox/defaults/sync.yaml) excludes:
+The [default selection](internal/sandbox/environments/default/sync.yaml) excludes:
 
 - `auth.json` and `mcp-auth.json` — Pi and MCP credentials, respectively.
 - `models.json` and `mcp.json` — custom model providers and user-level MCP servers. Check for inline secrets and host-specific commands before including them.
@@ -333,15 +335,15 @@ Pushing a semantic version tag triggers the [release workflow](.github/workflows
 
 Before removing the launcher, stop your VMs. Run `pi-sandbox remove --volumes` for each project and slot whose data you want to delete. Inspect `pi-sandbox volumes` for any retained sensitive data.
 
-To undo the installation above, remove the launcher and, optionally, your YAML overrides. Check the configuration directory first if you customized it.
+To undo the installation above, remove the launcher and, optionally, your YAML files. Check the environment directory first if you customized it.
 
 **Linux and macOS**
 
 ```sh
 rm "$HOME/.local/bin/pi-sandbox"
 # Optional:
-config="${PI_SANDBOX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox}"
-rm -i "$config/sandbox.yaml" "$config/sync.yaml"
+environment="${PI_SANDBOX_ENVIRONMENT:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-sandbox/environments/default}"
+rm -i "$environment/sandbox.yaml" "$environment/sync.yaml"
 ```
 
 **Windows (PowerShell)**
@@ -349,10 +351,10 @@ rm -i "$config/sandbox.yaml" "$config/sync.yaml"
 ```powershell
 Remove-Item "$HOME\.local\bin\pi-sandbox.exe"
 # Optional:
-$config = "$HOME\.config\pi-sandbox"
-if ($env:XDG_CONFIG_HOME) { $config = "$env:XDG_CONFIG_HOME\pi-sandbox" }
-if ($env:PI_SANDBOX_CONFIG) { $config = $env:PI_SANDBOX_CONFIG }
-Remove-Item -LiteralPath "$config\sandbox.yaml", "$config\sync.yaml" -Confirm
+$environment = "$HOME\.config\pi-sandbox\environments\default"
+if ($env:XDG_CONFIG_HOME) { $environment = "$env:XDG_CONFIG_HOME\pi-sandbox\environments\default" }
+if ($env:PI_SANDBOX_ENVIRONMENT) { $environment = $env:PI_SANDBOX_ENVIRONMENT }
+Remove-Item -LiteralPath "$environment\sandbox.yaml", "$environment\sync.yaml" -Confirm
 ```
 
 You can delete `~/.pi-sandbox/runtime` after stopping all VMs. Do not delete `~/.pi-sandbox/state` unless you intend to lose all saved sandboxes and volumes.
