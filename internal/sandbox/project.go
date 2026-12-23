@@ -43,6 +43,18 @@ func New(directory string) (*Sandbox, error) {
 	}
 	xdg := env("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	environmentDir := env("PI_SANDBOX_ENVIRONMENT", xdg+filepath.FromSlash("/pi-sandbox/environments/default"))
+	if runtime.GOOS == "windows" {
+		// Win32 collapses ".." before following symlinks. Resolve through the
+		// last parent component, leaving the possibly missing suffix for MkdirAll.
+		environmentDir = filepath.FromSlash(environmentDir)
+		if i := strings.LastIndex(environmentDir+`\`, `\..\`); i >= 0 {
+			parent, err := resolve(environmentDir[:i+3])
+			if err != nil {
+				return nil, fmt.Errorf("resolve environment directory: %w", err)
+			}
+			environmentDir = filepath.Join(parent, environmentDir[i+3:])
+		}
+	}
 	name := sandboxName(project, env("PI_SANDBOX_SLOT", "main"))
 	s := &Sandbox{
 		name:           name,

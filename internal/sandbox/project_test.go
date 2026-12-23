@@ -78,16 +78,19 @@ func TestDefaultEnvironmentResolvesSymlinkBeforeParent(t *testing.T) {
 		t.Skipf("symlinks unavailable (Windows may require Developer Mode): %v", err)
 	}
 	base := link + filepath.FromSlash("/..")
-	t.Setenv("PI_SANDBOX_ENVIRONMENT", "")
-	for _, tc := range []struct{ name, xdg, config string }{
-		{"xdg", base, filepath.Dir(target)},
-		{"home", "", filepath.Join(filepath.Dir(target), ".config")},
+	defaultDir := func(config string) string {
+		return filepath.Join(config, "pi-sandbox", "environments", "default")
+	}
+	for _, tc := range []struct{ name, xdg, override, wantDir string }{
+		{"xdg", base, "", defaultDir(filepath.Dir(target))},
+		{"home", "", "", defaultDir(filepath.Join(filepath.Dir(target), ".config"))},
+		{"override", "", base + "/custom", filepath.Join(filepath.Dir(target), "custom")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", base)
 			t.Setenv("USERPROFILE", base)
 			t.Setenv("XDG_CONFIG_HOME", tc.xdg)
-			environmentDir := filepath.Join(tc.config, "pi-sandbox", "environments", "default")
+			t.Setenv("PI_SANDBOX_ENVIRONMENT", tc.override)
 			s, err := New(target)
 			if err != nil {
 				t.Fatal(err)
@@ -102,7 +105,10 @@ func TestDefaultEnvironmentResolvesSymlinkBeforeParent(t *testing.T) {
 			if err := s.initEnvironment(); err != nil {
 				t.Fatal(err)
 			}
-			want, err := filepath.EvalSymlinks(environmentDir)
+			if _, err := os.Stat(filepath.Join(tc.wantDir, "sandbox.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			want, err := filepath.EvalSymlinks(tc.wantDir)
 			if err != nil {
 				t.Fatal(err)
 			}
